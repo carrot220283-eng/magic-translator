@@ -512,7 +512,7 @@ class H(BaseHTTPRequestHandler):
                                             "ok": (cat is None or c["model"] in cat)} for c in chain]}
                 return self._send(200, {
                     "stages": stages, "catalog": sorted(cat) if cat else [],
-                    "jobs": [job_public(j) for j in sorted(JOBS.values(), key=lambda x: x["started"], reverse=True)],
+                    "jobs": [job_public(j) for j in sorted(JOBS.values(), key=lambda x: (x.get("started") or "", x.get("queued_at") or 0), reverse=True)],
                     "projects": list_projects(), "deliver": list_deliver(),
                     "books": list_books()})
             if p == "/api/job":

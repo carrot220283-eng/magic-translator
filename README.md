@@ -10,7 +10,32 @@
 质量不靠降级输入省钱：页图固定 200dpi（skill 铁律），省钱靠**按环节路由** +
 **脚本质量门** + **失败自动升级模型** + **强模型抽检审计**。
 
-## 快速开始
+## 图形界面（Web UI，推荐）
+
+零第三方依赖（Python 标准库 `http.server` + 原生 JS，无需构建），把 CLI 包成本地网页：
+
+```powershell
+$py = "C:\Users\PC\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
+& $py server.py --port 8610
+# 浏览器打开 http://127.0.0.1:8610 （只绑本机，不对外）
+```
+
+三个标签页：
+
+- **工作台**：左侧书架 + 拖放上传 PDF；右侧自动判型（A/B/C 徽章 + 路线说明）、
+  填中文书名、**样张先行**（默认只跑前 8 页，验收口径后一键「继续全量」续跑）、
+  高级选项（路线/并行数/强制重做）。运行时显示**阶段进度条 + 逐页状态点阵 + 实时日志 +
+  分模型 token 用量**；失败弹横幅 + 报告，绝不带病交付。
+- **模型路由**：可视化每个阶段的模型链（主模型 + 回退，目录可用性标记），
+  下拉即换主模型（写回 config.json），一键刷新模型目录。
+- **历史与成品**：项目卡片（状态/页数/用量）+ 成品下载；**预览弹窗**左原页图右译文逐页对照，
+  或看成品的渲染页面。
+
+UX 要点：样张先行省钱先验收、断点续跑（文件存在即跳过）、模型可替换可视化、
+进度/日志/用量实时可见、失败有报告有重试。后端 API 见 `server.py`（`/api/state`、
+`/api/start`、`/api/job`、`/api/page`、`/api/img`、`/api/stage`、`/api/refresh_models` 等）。
+
+## 快速开始（命令行）
 
 **从 GitHub 新克隆后先初始化**（仓库不含密钥、不含上游镜像）：
 
@@ -116,6 +141,8 @@ classify → extract_pages(200dpi) / extract_a(矢量抽取)
 magic-translator/
   config.json          路由与运行时配置（唯一需要改的文件）
   run.py               CLI 入口
+  server.py            Web UI 后端（标准库 http.server，包 run.py 为 JSON API）
+  ui/                  前端（index.html / style.css / app.js，原生 JS 无构建）
   mt/                  系统包（llm/prompts/translate/workers/pipeline_dual/pipeline_book/extract_a/…）
   upstream/            原 skill 仓库镜像（scripts 质量门/构建/字体/QA 全部复用，零 token）
   books/               源 PDF

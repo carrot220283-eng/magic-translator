@@ -1,0 +1,501 @@
+# -*- coding: utf-8 -*-
+"""magic-translator Web UI server — zero third-party dependencies (stdlib only).
+
+    python server.py [--port 8610]
+
+Serves ui/ and a small JSON API that wraps run.py:
+  books upload/classify, pipeline jobs (start/stop/progress/usage),
+  per-page preview (original image + translation), final-PDF preview,
+  model-routing editor (writes config.json), deliverable downloads.
+Binds 127.0.0.1 only.
+"""
+import argparse
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+from mt import common, llm  # noqa: E402
+
+BOOKS = os.path.join(ROOT, "books")
+WORK = os.path.join(ROOT, "work")
+DELIVER = os.path.join(ROOT, "deliver")
+UI = os.path.join(ROOT, "ui")
+JOBS_FILE = os.path.join(WORK, "_ui_jobs.json")
+CLASSIFY_CACHE = os.path.join(WORK, "_classify_cache.json")
+
+SAFE = re.compile(r"^[\w\u4e00-\u9fff .()（）\-]+$")
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+
+
+def _now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def safe_name(s):
+    s = os.path.basename(str(s or "").replace("\\", "/"))
+    if not s or not SAFE.match(s) or ".." in s:
+        raise ValueError("bad name: %r" % s)
+    return s
+
+
+def load_jobs():
+    global JOBS
+    if os.path.exists(JOBS_FILE):
+        try:
+            JOBS = common.load_json(JOBS_FILE)
+        except Exception:
+            JOBS = {}
+    for j in JOBS.values():
+        if j.get("status") == "running":
+            j["status"] = "interrupted"
+    save_jobs()
+
+
+def save_jobs():
+    os.makedirs(WORK, exist_ok=True)
+    slim = {}
+    for k, j in JOBS.items():
+        slim[k] = {x: v for x, v in j.items() if x not in ("log", "proc")}
+    common.save_json(JOBS_FILE, slim)
+
+
+def job_public(j):
+    return {k: j.get(k) for k in
+            ("id", "book", "proj", "route", "limit", "status", "started", "ended",
+             "stage", "done", "total", "result", "delivered", "exit", "titleCn")}
+
+
+# ---------------------------------------------------------------- pipeline job
+STAGE_HINTS = [
+    (re.compile(r"^transcribe:"), "transcribe"),
+    (re.compile(r"^glossary frozen"), "glossary"),
+    (re.compile(r"^translate:"), "translate"),
+    (re.compile(r"^check_(dual|book):"), "gate"),
+    (re.compile(r"^audit"), "audit"),
+    (re.compile(r"^qa:"), "build"),
+    (re.compile(r"^delivered:"), "deliver"),
+    (re.compile(r"^extract"), "extract"),
+]
+WAVE = re.compile(r"\[([\w-]+) (\d+)/(\d+)\]")
+
+
+def watch(job):
+    proc = job["proc"]
+    logpath = os.path.join(WORK, job["proj"], "_ui_run.log")
+    os.makedirs(os.path.dirname(logpath), exist_ok=True)
+    with io.open(logpath, "a", encoding="utf-8", newline="\n") as lf:
+        lf.write("\n===== UI run %s =====\n" % _now())
+        for raw in proc.stdout:
+            line = raw.rstrip("\n")
+            job["log"].append(line)
+            lf.write(line + "\n")
+            lf.flush()
+            m = WAVE.search(line)
+            if m:
+                job["stage"], job["done"], job["total"] = m.group(1), int(m.group(2)), int(m.group(3))
+            for rx, st in STAGE_HINTS:
+                if rx.match(line):
+                    job["stage"] = st
+                    break
+            if line.startswith("RESULT: "):
+                try:
+                    job["result"] = json.loads(line[8:])
+                except Exception:
+                    pass
+    proc.wait()
+    job["exit"] = proc.returncode
+    job["ended"] = _now()
+    res = job.get("result") or {}
+    if job.get("stopped"):
+        job["status"] = "stopped"
+    elif res.get("status"):
+        job["status"] = res["status"]           # ok / blocked / qa_fail
+    else:
+        job["status"] = "ok" if proc.returncode == 0 else "error"
+    job["delivered"] = res.get("delivered") or job.get("delivered")
+    job.pop("proc", None)
+    with JOBS_LOCK:
+        save_jobs()
+
+
+def start_job(body):
+    name = safe_name(body.get("name"))
+    pdf = os.path.join(BOOKS, name)
+    if not os.path.exists(pdf):
+        raise ValueError("book not found: " + name)
+    proj = safe_name(body.get("proj") or os.path.splitext(name)[0])
+    with JOBS_LOCK:
+        for j in JOBS.values():
+            if j.get("status") == "running" and j.get("proj") == proj:
+                raise ValueError("project already running: " + proj)
+    route = body.get("route") or "auto"
+    if route not in ("auto", "dual", "book"):
+        raise ValueError("bad route")
+    cmd = [sys.executable, "-u", os.path.join(ROOT, "run.py"), "translate", pdf, "--route", route]
+    limit = body.get("limit")
+    if limit:
+        cmd += ["--limit", str(int(limit))]
+    if body.get("force"):
+        cmd.append("--force")
+    if body.get("workers"):
+        cmd += ["--workers", str(int(body["workers"]))]
+    for flag, key in (("--title-cn", "titleCn"), ("--title-en", "titleEn"), ("--author", "author")):
+        if body.get(key):
+            cmd += [flag, str(body[key])]
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace", env=env)
+    jid = "j%d" % int(time.time() * 1000)
+    job = {"id": jid, "book": name, "proj": proj, "route": route,
+           "limit": int(limit) if limit else None, "titleCn": body.get("titleCn") or "",
+           "status": "running", "started": _now(), "ended": None,
+           "stage": "classify", "done": 0, "total": 0,
+           "log": deque(maxlen=4000), "proc": proc, "pid": proc.pid,
+           "result": None, "delivered": None, "exit": None}
+    with JOBS_LOCK:
+        JOBS[jid] = job
+        save_jobs()
+    threading.Thread(target=watch, args=(job,), daemon=True).start()
+    return job_public(job)
+
+
+def stop_job(jid):
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+    if not j or j.get("status") != "running":
+        raise ValueError("job not running")
+    j["stopped"] = True
+    subprocess.run(["taskkill", "/PID", str(j["pid"]), "/T", "/F"],
+                   capture_output=True)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ book state
+def classify_book(name):
+    os.makedirs(WORK, exist_ok=True)
+    cache = common.load_json(CLASSIFY_CACHE, {}) if os.path.exists(CLASSIFY_CACHE) else {}
+    pdf = os.path.join(BOOKS, name)
+    key = "%s:%d" % (name, os.path.getmtime(pdf))
+    if key in cache:
+        return cache[key]
+    import tempfile
+    from mt import scripts
+    with tempfile.TemporaryDirectory() as td:
+        scripts.run_script("classify_pdf.py", [pdf, "--out", td], check=False)
+        rep = common.load_json(os.path.join(td, "classify_report.json"), {})
+    entries = rep if isinstance(rep, list) else rep.get("books", [rep])
+    e = entries[0] if entries else {}
+    info = {"cls": e.get("cls", "?"), "pages": e.get("pages", 0),
+            "avg_chars": e.get("avg_chars", 0), "notes": e.get("notes", [])}
+    cache[key] = info
+    common.save_json(CLASSIFY_CACHE, cache)
+    return info
+
+
+def list_books():
+    out = []
+    cache = common.load_json(CLASSIFY_CACHE, {}) if os.path.exists(CLASSIFY_CACHE) else {}
+    if os.path.isdir(BOOKS):
+        for f in sorted(os.listdir(BOOKS)):
+            if f.lower().endswith(".pdf"):
+                p = os.path.join(BOOKS, f)
+                info = cache.get("%s:%d" % (f, os.path.getmtime(p)))
+                out.append({"name": f, "size_mb": round(os.path.getsize(p) / 1048576.0, 2),
+                            "cls": (info or {}).get("cls"), "pages": (info or {}).get("pages")})
+    return out
+
+
+def project_state(proj):
+    d = os.path.join(WORK, proj)
+    if not os.path.isdir(d):
+        return None
+    st = {"name": proj, "status": "idle", "pages": 0, "src": 0, "trans": 0, "total": 0,
+          "route": "dual" if os.path.exists(os.path.join(d, "meta.json")) else "book",
+          "report": None, "blocked": False}
+    meta_p = os.path.join(d, "meta.json")
+    lay_p = os.path.join(d, "layout.json")
+    if os.path.exists(meta_p):
+        st["total"] = common.load_json(meta_p, {}).get("pages_total", 0)
+    elif os.path.exists(lay_p):
+        st["total"] = len(common.load_json(lay_p, {}).get("pages", []))
+    for sub, key in (("src", "src"), ("trans", "trans"), ("pages", "pages")):
+        p = os.path.join(d, sub)
+        if os.path.isdir(p):
+            st[key] = len([f for f in os.listdir(p) if not f.startswith("_")])
+    if os.path.exists(os.path.join(d, "BLOCKED.md")):
+        st["blocked"] = True
+        st["status"] = "blocked"
+    elif os.path.exists(os.path.join(d, "REPORT.md")):
+        st["status"] = "done"
+    elif st["src"] or st["trans"]:
+        st["status"] = "partial"
+    per, tot = common.usage_summary(os.path.join(d, "llm_usage.jsonl"))
+    st["tokens"] = tot
+    st["models"] = sorted({k.split("/", 1)[1] for k in per})
+    return st
+
+
+def list_projects():
+    out = []
+    if os.path.isdir(WORK):
+        for name in sorted(os.listdir(WORK)):
+            if name.startswith("_"):
+                continue
+            st = project_state(name)
+            if st:
+                out.append(st)
+    return out
+
+
+def list_deliver():
+    out = []
+    if os.path.isdir(DELIVER):
+        for f in sorted(os.listdir(DELIVER)):
+            p = os.path.join(DELIVER, f)
+            if os.path.isfile(p):
+                out.append({"name": f, "size_mb": round(os.path.getsize(p) / 1048576.0, 2),
+                            "mtime": time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(p)))})
+    return out
+
+
+# ------------------------------------------------------------------- preview
+def render_pdf_page(pdf, index, dpi, cache_dir, tag):
+    import pymupdf
+    os.makedirs(cache_dir, exist_ok=True)
+    key = "%s_%d_%d.png" % (tag, index, dpi)
+    out = os.path.join(cache_dir, key)
+    stamp = os.path.getmtime(pdf)
+    if os.path.exists(out) and os.path.getmtime(out) >= stamp:
+        return out
+    doc = pymupdf.open(pdf)
+    if index < 0 or index >= doc.page_count:
+        doc.close()
+        raise ValueError("page out of range")
+    pix = doc[index].get_pixmap(dpi=dpi)
+    pix.save(out)
+    doc.close()
+    return out
+
+
+def page_text(proj, n):
+    d = os.path.join(WORK, proj)
+    src_p = os.path.join(d, "src", "p%04d.txt" % n)
+    src_j = os.path.join(d, "src", "p%04d.json" % n)
+    src = []
+    if os.path.exists(src_p):
+        src = io.open(src_p, encoding="utf-8").read().splitlines()
+    elif os.path.exists(src_j):
+        data = common.load_json(src_j)
+        src = ["[%s] %s" % (k, v) for k, v in data.get("paras", {}).items()]
+    tr_p = os.path.join(d, "trans", "p%04d.txt" % n)
+    trans = io.open(tr_p, encoding="utf-8").read().splitlines() if os.path.exists(tr_p) else []
+    return {"page": n, "src": src, "trans": trans}
+
+
+# ---------------------------------------------------------------- HTTP handler
+class H(BaseHTTPRequestHandler):
+    server_version = "MagicTranslatorUI/1.0"
+
+    def log_message(self, fmt, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            return {}
+        return json.loads(self.rfile.read(n).decode("utf-8"))
+
+    def _file(self, path, ctype, download=None):
+        if not os.path.isfile(path):
+            return self._send(404, {"error": "not found"})
+        with open(path, "rb") as f:
+            data = f.read()
+        extra = {}
+        if download:
+            extra["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(download)
+        self._send(200, data, ctype, extra)
+
+    # ---- GET
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        p = u.path
+        try:
+            if p in ("/", "/index.html"):
+                return self._file(os.path.join(UI, "index.html"), "text/html; charset=utf-8")
+            if p == "/app.js":
+                return self._file(os.path.join(UI, "app.js"), "application/javascript; charset=utf-8")
+            if p == "/style.css":
+                return self._file(os.path.join(UI, "style.css"), "text/css; charset=utf-8")
+            if p == "/api/state":
+                cfg = llm.load_config()
+                cat = llm.load_catalog(cfg)
+                stages = {}
+                for s in cfg["stages"]:
+                    chain = llm.candidates(cfg, s)
+                    stages[s] = {"model": cfg["stages"][s]["model"],
+                                 "chain": [{"model": c["model"],
+                                            "ok": (cat is None or c["model"] in cat)} for c in chain]}
+                return self._send(200, {
+                    "stages": stages, "catalog": sorted(cat) if cat else [],
+                    "jobs": [job_public(j) for j in sorted(JOBS.values(), key=lambda x: x["started"], reverse=True)],
+                    "projects": list_projects(), "deliver": list_deliver(),
+                    "books": list_books()})
+            if p == "/api/job":
+                j = JOBS.get(q.get("id", ""))
+                if not j:
+                    return self._send(404, {"error": "no job"})
+                out = job_public(j)
+                out["log"] = list(j["log"])[-200:]
+                per, tot = common.usage_summary(os.path.join(WORK, j["proj"], "llm_usage.jsonl"))
+                out["usage"] = {"per": per, "tot": tot}
+                out["project"] = project_state(j["proj"])
+                return self._send(200, out)
+            if p == "/api/page":
+                return self._send(200, page_text(safe_name(q.get("proj")), int(q.get("n", "1"))))
+            if p == "/api/report":
+                proj = safe_name(q.get("proj"))
+                for name in ("REPORT.md", "BLOCKED.md"):
+                    fp = os.path.join(WORK, proj, name)
+                    if os.path.exists(fp):
+                        return self._send(200, {"name": name, "text": io.open(fp, encoding="utf-8").read()})
+                return self._send(200, {"name": None, "text": ""})
+            if p == "/api/img":
+                which = q.get("which", "src")
+                if which == "src":
+                    proj = safe_name(q.get("proj"))
+                    n = int(q.get("n", "1"))
+                    fp = os.path.join(WORK, proj, "pages", "p%04d.jpg" % n)
+                    if os.path.exists(fp):
+                        return self._file(fp, "image/jpeg")
+                    book = q.get("book")
+                    src = ""
+                    if not book:
+                        # fall back to the source PDF recorded in project metadata
+                        meta = common.load_json(os.path.join(WORK, proj, "meta.json"), {})
+                        bj = common.load_json(os.path.join(WORK, proj, "book.json"), {})
+                        src = meta.get("src_pdf") or bj.get("src") or ""
+                        if src:
+                            book = os.path.basename(src)
+                    if book:
+                        pdf = os.path.join(BOOKS, safe_name(book))
+                        if not os.path.exists(pdf) and src and os.path.isabs(src):
+                            pdf = src
+                        if os.path.exists(pdf):
+                            out = render_pdf_page(pdf, n - 1, 110, os.path.join(WORK, proj, "_uicache"), "orig%d" % n)
+                            return self._file(out, "image/png")
+                    return self._send(404, {"error": "no page image"})
+                if which == "final":
+                    fp = os.path.join(DELIVER, safe_name(q.get("file")))
+                    k = int(q.get("k", "0"))
+                    out = render_pdf_page(fp, k, 110, os.path.join(WORK, "_uicache"),
+                                          "fin_%s" % re.sub(r"\W", "_", os.path.splitext(os.path.basename(fp))[0])[:40])
+                    return self._file(out, "image/png")
+                return self._send(400, {"error": "bad which"})
+            if p == "/api/pdfinfo":
+                import pymupdf
+                fp = os.path.join(DELIVER, safe_name(q.get("file")))
+                doc = pymupdf.open(fp)
+                n = doc.page_count
+                doc.close()
+                return self._send(200, {"pages": n})
+            if p == "/api/file":
+                name = safe_name(q.get("name"))
+                return self._file(os.path.join(DELIVER, name), "application/octet-stream", download=name)
+            if p == "/api/health":
+                return self._send(200, {"ok": True, "time": _now()})
+            return self._send(404, {"error": "no route"})
+        except Exception as e:
+            return self._send(500, {"error": str(e)})
+
+    # ---- PUT (upload)
+    def do_PUT(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        try:
+            if u.path != "/api/upload":
+                return self._send(404, {"error": "no route"})
+            name = safe_name(q.get("name", ""))
+            if not name.lower().endswith(".pdf"):
+                return self._send(400, {"error": "only .pdf"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 300 * 1048576:
+                return self._send(400, {"error": "bad size (0-300MB)"})
+            os.makedirs(BOOKS, exist_ok=True)
+            data = self.rfile.read(n)
+            if not data[:5].startswith(b"%PDF-"):
+                return self._send(400, {"error": "not a PDF file"})
+            with open(os.path.join(BOOKS, name), "wb") as f:
+                f.write(data)
+            return self._send(200, {"name": name, "size_mb": round(n / 1048576.0, 2)})
+        except Exception as e:
+            return self._send(500, {"error": str(e)})
+
+    # ---- POST
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        try:
+            body = self._json_body()
+            if u.path == "/api/start":
+                return self._send(200, start_job(body))
+            if u.path == "/api/stop":
+                return self._send(200, stop_job(body.get("id", "")))
+            if u.path == "/api/classify":
+                return self._send(200, classify_book(safe_name(body.get("name"))))
+            if u.path == "/api/stage":
+                cfg = llm.load_config()
+                stage, model = body.get("stage"), (body.get("model") or "").strip()
+                if stage not in cfg["stages"] or not model:
+                    return self._send(400, {"error": "bad stage/model"})
+                cfg["stages"][stage]["model"] = model
+                llm.save_config(cfg)
+                return self._send(200, {"ok": True, "stage": stage, "model": model})
+            if u.path == "/api/refresh_models":
+                env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+                p = subprocess.run([sys.executable, os.path.join(ROOT, "run.py"), "models"],
+                                   cwd=ROOT, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", env=env, timeout=120)
+                return self._send(200, {"ok": p.returncode == 0, "output": p.stdout + p.stderr})
+            return self._send(404, {"error": "no route"})
+        except Exception as e:
+            return self._send(500, {"error": str(e)})
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8610)
+    args = ap.parse_args()
+    os.makedirs(WORK, exist_ok=True)
+    load_jobs()
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), H)
+    print("magic-translator UI: http://127.0.0.1:%d" % args.port, flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

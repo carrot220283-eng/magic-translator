@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>魔术书翻译工坊</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="seal">译</span>
+    <div>
+      <h1>魔术书翻译工坊</h1>
+      <p class="sub">整本英文魔术书 → 中文成品 PDF · 模型按环节路由 · 随时可替换</p>
+    </div>
+  </div>
+  <nav>
+    <button class="tab active" data-tab="work">工作台</button>
+    <button class="tab" data-tab="models">模型路由</button>
+    <button class="tab" data-tab="history">历史与成品</button>
+  </nav>
+  <div class="health" id="health" title="服务状态">●</div>
+</header>
+
+<main>
+  <!-- ================= 工作台 ================= -->
+  <section id="tab-work" class="tabpane active">
+    <aside class="shelf">
+      <div id="dropzone" class="dropzone">
+        <strong>拖入 PDF</strong>
+        <span>或点击选择文件（≤300MB）</span>
+        <input type="file" id="fileInput" accept=".pdf" hidden>
+      </div>
+      <h3>书架</h3>
+      <ul id="bookList" class="booklist"></ul>
+    </aside>
+
+    <div class="desk">
+      <div id="bookPanel" class="card hidden">
+        <div class="card-head">
+          <h2 id="bpName"></h2>
+          <span id="bpBadge" class="badge"></span>
+        </div>
+        <p id="bpDesc" class="muted"></p>
+        <div class="formrow">
+          <label>中文书名<input id="optTitleCn" placeholder="用于成品文件名与封面"></label>
+        </div>
+        <div class="formrow sample-row">
+          <label class="check"><input type="checkbox" id="optSample" checked>
+            <span><strong>样张先行</strong>：先译前 <input type="number" id="optLimit" value="8" min="1" max="60"> 页，
+            验收口径后再一键全量（推荐）</span></label>
+        </div>
+        <details class="adv">
+          <summary>高级选项</summary>
+          <div class="formrow grid3">
+            <label>路线<select id="optRoute">
+              <option value="auto">自动（按判型推荐）</option>
+              <option value="dual">对照版（左译文/右原页）</option>
+              <option value="book">A4 重排中文版</option>
+            </select></label>
+            <label>并行页数<input type="number" id="optWorkers" value="4" min="1" max="16"></label>
+            <label class="check"><input type="checkbox" id="optForce"><span>忽略缓存重做</span></label>
+          </div>
+          <div class="formrow grid2">
+            <label>英文书名<input id="optTitleEn" placeholder="可选"></label>
+            <label>作者<input id="optAuthor" placeholder="可选"></label>
+          </div>
+        </details>
+        <div class="actions">
+          <button id="btnStart" class="primary">开始翻译</button>
+          <span id="bpHint" class="muted"></span>
+        </div>
+      </div>
+
+      <div id="jobArea"></div>
+      <div id="emptyDesk" class="empty">
+        <p>从左侧书架选一本书，或拖入新的 PDF。</p>
+        <p class="muted">流程：判型 → 转写/抽取 → 术语表冻结 → 逐页翻译 → 质量门 → 强模型抽检 → 构建 → QA → 交付。全程可断点续跑。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 模型路由 ================= -->
+  <section id="tab-models" class="tabpane">
+    <div class="card">
+      <div class="card-head">
+        <h2>模型路由</h2>
+        <div>
+          <span id="catInfo" class="muted"></span>
+          <button id="btnRefreshModels">刷新模型目录</button>
+        </div>
+      </div>
+      <p class="muted">每个环节独立选模型，改动立即写入 config.json。主模型失效时自动沿回退链升级；目录里不存在的模型会被自动跳过。</p>
+      <table class="routes">
+        <thead><tr><th>环节</th><th>职责</th><th>主模型</th><th>回退链</th></tr></thead>
+        <tbody id="routeRows"></tbody>
+      </table>
+      <pre id="refreshOut" class="log hidden"></pre>
+    </div>
+  </section>
+
+  <!-- ================= 历史与成品 ================= -->
+  <section id="tab-history" class="tabpane">
+    <div class="card">
+      <div class="card-head"><h2>翻译工程</h2></div>
+      <div id="projList" class="projgrid"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>成品交付</h2></div>
+      <ul id="deliverList" class="deliverlist"></ul>
+    </div>
+  </section>
+</main>
+
+<!-- ================= 预览弹窗 ================= -->
+<div id="previewModal" class="modal hidden">
+  <div class="modal-box wide">
+    <div class="modal-head">
+      <h2 id="pvTitle">预览</h2>
+      <div class="pv-tabs">
+        <button class="pv-tab active" data-pv="pair">原文 / 译文对照</button>
+        <button class="pv-tab" data-pv="final">成品页面</button>
+      </div>
+      <button class="close" data-close="previewModal">×</button>
+    </div>
+    <div id="pvPair" class="pv-body">
+      <div class="pv-nav">
+        <button id="pvPrev">‹ 上一页</button>
+        <span id="pvPageLabel"></span>
+        <button id="pvNext">下一页 ›</button>
+      </div>
+      <div class="pv-cols">
+        <div class="pv-left"><img id="pvImg" alt="原页"></div>
+        <div class="pv-right" id="pvTrans"></div>
+      </div>
+    </div>
+    <div id="pvFinal" class="pv-body hidden">
+      <div class="pv-nav">
+        <button id="pfPrev">‹</button>
+        <span id="pfLabel"></span>
+        <button id="pfNext">›</button>
+        <select id="pfFile"></select>
+      </div>
+      <div class="pv-final"><img id="pfImg" alt="成品页"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 报告弹窗 ================= -->
+<div id="reportModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h2 id="rpTitle">报告</h2>
+      <button class="close" data-close="reportModal">×</button>
+    </div>
+    <pre id="rpText" class="report"></pre>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>

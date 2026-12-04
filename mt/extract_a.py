@@ -122,6 +122,9 @@ def extract(pdf, proj, opts=None, rt=None):
         os.makedirs(os.path.join(proj, sub), exist_ok=True)
     doc = pymupdf.open(pdf)
     n = doc.page_count
+    lim = opts.get("limit")
+    if lim:
+        n = min(n, int(lim))  # sample-first: only the first N pages (mirrors dual --limit)
     f_head = float(rt.get("extract_head", 1.22))
     f_chap = float(rt.get("extract_chap", 1.75))
     f_small = float(rt.get("extract_small", 0.92))

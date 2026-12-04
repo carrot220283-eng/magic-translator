@@ -190,3 +190,15 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
 - 路线 B 的旧 OCR 文字层**永不**作为转写基准（skill 铁律，Al Baker 丢 581 行事故）。
 - 交付/覆盖已有成品前系统只加时间戳另存，不删除任何用户文件。
 - 字体依赖 `C:/Windows/Fonts`（msyh.ttc / times.ttf / timesbd.ttf），可在 runtime.fonts_dir 改。
+
+## 故障排查
+
+- **任务在 glossary/translate 阶段报 `SSL: UNEXPECTED_EOF_WHILE_READING` / `Max retries exceeded`**：
+  多半是本机系统代理（如 clash/v2ray 的 `127.0.0.1:2080`，Windows WinINET 设置会被 requests
+  自动读取）转发该网关时 TLS 握手失败，而**直连其实正常**。系统默认 `runtime.use_system_proxy=false`
+  即绕过系统代理直连网关（已验证修复）。若你的网络环境必须走代理才能出境，把它改成 `true`。
+  诊断口诀：raw socket 能握手、requests 失败 → 查 `requests.utils.get_environ_proxies(base_url)`。
+- **样张先行（limit）对路线 A 同样生效**：`extract_a` 按 `--limit` 只抽前 N 页，
+  验收后「继续全量」自动续跑（已译页跳过，不重复计费）。
+- **UI 运行日志展开后不再被自动收起**：日志 `<details>` 的展开状态与滚动位置存于前端
+  `logOpen/logScroll` 映射，跨 2s/4s 轮询重渲染保持，不会刚打开就被刷掉。

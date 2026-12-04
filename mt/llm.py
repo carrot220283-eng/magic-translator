@@ -19,6 +19,26 @@ import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _LOG_LOCK = threading.Lock()
+_SESSIONS = {}
+
+
+def _session(cfg):
+    """Shared HTTP session.
+
+    By default we BYPASS the OS/system proxy (trust_env=False). A flaky local
+    proxy (e.g. clash/v2ray at 127.0.0.1:2080 picked up from Windows WinINET)
+    can break the TLS handshake to the gateway (SSL: UNEXPECTED_EOF_WHILE_READING)
+    even though a direct connection works fine. The maas gateway is directly
+    reachable, so direct is the robust default. Set runtime.use_system_proxy=true
+    to honor the system proxy instead (for environments that require it).
+    """
+    use_proxy = bool(cfg.get("runtime", {}).get("use_system_proxy", False))
+    s = _SESSIONS.get(use_proxy)
+    if s is None:
+        s = requests.Session()
+        s.trust_env = use_proxy
+        _SESSIONS[use_proxy] = s
+    return s
 
 
 def load_config(path=None):
@@ -63,7 +83,7 @@ def load_catalog(cfg):
 
 def list_models(cfg, provider="maas"):
     p = cfg["providers"][provider]
-    r = requests.get(p["base_url"].rstrip("/") + "/models",
+    r = _session(cfg).get(p["base_url"].rstrip("/") + "/models",
                      headers={"Authorization": "Bearer " + provider_key(cfg, provider)},
                      timeout=cfg["runtime"].get("timeout_s", 300))
     r.raise_for_status()
@@ -118,7 +138,7 @@ def _log(usage_path, rec):
 def _post(cfg, cand, payload, timeout):
     p = cfg["providers"][cand["provider"]]
     url = p["base_url"].rstrip("/") + "/chat/completions"
-    return requests.post(url,
+    return _session(cfg).post(url,
                          headers={"Authorization": "Bearer " + provider_key(cfg, cand["provider"]),
                                   "Content-Type": "application/json"},
                          json=payload, timeout=timeout)

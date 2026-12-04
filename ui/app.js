@@ -8,6 +8,9 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
 let S = { books: [], stages: {}, catalog: [], jobs: [], projects: [], deliver: [] };
 let selBook = null, selInfo = null, activeJobId = null, jobDetail = null;
 let pv = null;
+// Persist log <details> open-state + scroll across the 2s/4s polling re-renders,
+// otherwise opening the log gets wiped (auto-closed) by the next renderJobCard.
+let logOpen = {}, logScroll = {};
 
 const STAGE_DESC = {
   glossary: "一次性术语表裁决（冻结全书）",
@@ -208,8 +211,16 @@ function renderJobCard(d, el, lite) {
     ${dots ? `<div class="pagedots">${dots}</div>` : ""}
     ${usageHtml}${banner}${actions}${log}`;
   el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => jobAction(b.dataset.act, d, b)));
-  const lg = el.querySelector(".log");
-  if (lg && d.status === "running") lg.scrollTop = lg.scrollHeight;
+  const det = el.querySelector(".logbox");
+  if (det) {
+    det.open = !!logOpen[d.id];
+    det.addEventListener("toggle", () => { logOpen[d.id] = det.open; });
+    const lg = det.querySelector(".log");
+    if (lg) {
+      lg.addEventListener("scroll", () => { logScroll[d.id] = lg.scrollTop; });
+      if (det.open) lg.scrollTop = (d.status === "running") ? lg.scrollHeight : (logScroll[d.id] || 0);
+    }
+  }
 }
 async function jobAction(act, d, btn) {
   try {

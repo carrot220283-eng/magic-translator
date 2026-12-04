@@ -90,6 +90,9 @@ main { padding: 20px 26px; max-width: 1400px; margin: 0 auto; }
 .badge.blocked, .badge.error, .badge.qa_fail { background: var(--bad-soft); color: var(--bad); }
 .badge.stopped, .badge.interrupted { background: var(--warn-soft); color: var(--warn); }
 .badge.partial, .badge.idle { background: var(--paper); color: var(--muted); }
+.badge.queued { background: var(--warn-soft); color: var(--warn); }
+.badge.cancelled { background: var(--paper); color: var(--muted); }
+.jobcard.queued { border-style: dashed; opacity: .92; }
 .chip { display: inline-block; padding: 1px 9px; border-radius: 12px; font-size: 11.5px; margin: 1px 3px 1px 0;
   background: var(--paper); border: 1px solid var(--line); }
 .chip.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }

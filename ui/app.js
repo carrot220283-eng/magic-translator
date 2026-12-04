@@ -25,7 +25,7 @@ const STEPS = {
   dual: [["transcribe", "转写"], ["glossary", "术语表"], ["translate", "翻译"], ["gate", "质量门"], ["audit", "抽检审计"], ["build", "构建+QA"], ["deliver", "交付"]],
   book: [["extract", "抽取"], ["glossary", "术语表"], ["translate", "翻译"], ["gate", "质量门"], ["audit", "抽检审计"], ["build", "构建+QA"], ["deliver", "交付"]],
 };
-const STATUS_CN = { running: "进行中", ok: "完成", blocked: "受阻", qa_fail: "QA未过", stopped: "已停止", interrupted: "已中断", error: "出错", done: "已完成", partial: "进行中", idle: "未开始" };
+const STATUS_CN = { running: "进行中", queued: "排队中", cancelled: "已取消", ok: "完成", blocked: "受阻", qa_fail: "QA未过", stopped: "已停止", interrupted: "已中断", error: "出错", done: "已完成", partial: "进行中", idle: "未开始" };
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -152,6 +152,18 @@ function renderJobArea() {
 function renderJobCard(d, el, lite) {
   el = el || $("#job-" + d.id);
   if (!el) return;
+  if (d.status === "queued") {
+    el.className = "card jobcard queued";
+    el.innerHTML = `
+      <div class="card-head">
+        <h2>${esc(d.titleCn || d.book)} ${d.limit ? `<span class="muted">· 样张 ${d.limit} 页</span>` : ""}</h2>
+        <span class="badge queued">排队中</span>
+      </div>
+      <div class="muted">${esc(d.book)} · 路线 ${d.route === "book" ? "A4 重排" : "左右对照"} · 等待上一本结束后自动开始（逐本串行，避免撞限流）</div>
+      <div class="jobactions"><button data-act="stop">取消排队</button></div>`;
+    el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => jobAction(b.dataset.act, d, b)));
+    return;
+  }
   const route = d.route === "book" ? "book" : "dual";
   const steps = STEPS[route];
   const finished = ["ok", "blocked", "qa_fail", "stopped", "interrupted", "error"].includes(d.status);
@@ -191,6 +203,8 @@ function renderJobCard(d, el, lite) {
     banner = `<div class="banner warn">任务已中断，进度已保存。<div class="jobactions"><button data-act="retry">继续续跑</button></div></div>`;
   } else if (d.status === "error") {
     banner = `<div class="banner bad">任务出错，详见日志。<div class="jobactions"><button data-act="retry">重试</button></div></div>`;
+  } else if (d.status === "cancelled") {
+    banner = `<div class="banner warn">已取消排队，未开始翻译。<div class="jobactions"><button data-act="retry">重新加入</button></div></div>`;
   }
   const actions = `<div class="jobactions">
       ${d.status === "running" ? `<button data-act="stop">停止</button>` : ""}

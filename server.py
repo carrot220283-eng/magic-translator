@@ -37,6 +37,12 @@ CLASSIFY_CACHE = os.path.join(WORK, "_classify_cache.json")
 SAFE = re.compile(r"^[\w\u4e00-\u9fff .()（）\-]+$")
 JOBS = {}
 JOBS_LOCK = threading.Lock()
+_JID_SEQ = [0]
+
+
+def _new_jid():
+    _JID_SEQ[0] += 1
+    return "j%d_%d" % (int(time.time() * 1000), _JID_SEQ[0])
 
 
 def _now():
@@ -170,21 +176,61 @@ def watch(job):
     job.pop("proc", None)
     with JOBS_LOCK:
         save_jobs()
+    pump_queue()
 
 
-def start_job(body):
+def pump_queue():
+    """Serial book queue: start the next queued book only when none is running.
+    Called after a job finishes (ok/blocked/qa_fail/error/stopped) and after a
+    cancel, so books run one at a time and never pile onto the API rate limit."""
+    with JOBS_LOCK:
+        if any(j.get("status") in ("running", "stopping") for j in JOBS.values()):
+            return
+        nxt = None
+        for j in JOBS.values():
+            if j.get("status") == "queued":
+                if nxt is None or j.get("queued_at", 0) < nxt.get("queued_at", 0):
+                    nxt = j
+        if nxt is None:
+            return
+        body = nxt.get("req") or {}
+        proj = nxt["proj"]
+        reuse = None
+        for j in JOBS.values():
+            if j.get("proj") == proj and j.get("status") not in ("running", "stopping", "queued"):
+                reuse = j
+                break
+        jid = reuse["id"] if reuse else nxt["id"]
+        log = deque(maxlen=4000)
+        if reuse and reuse.get("log"):
+            log.extend(list(reuse["log"])[-500:])
+        log.append("──── 队列启动（上一本已结束，逐本串行避免撞限流）────")
+        try:
+            proc = _spawn(body, proj)
+        except Exception as e:
+            nxt["status"] = "error"
+            nxt["ended"] = _now()
+            nxt["log"].append("队列启动失败：%s" % e)
+            save_jobs()
+            return
+        job = {"id": jid, "book": nxt["book"], "proj": proj, "route": nxt["route"],
+               "limit": nxt.get("limit"), "titleCn": nxt.get("titleCn") or "",
+               "status": "running", "started": _now(), "ended": None,
+               "stage": "classify", "done": 0, "total": 0,
+               "log": log, "proc": proc, "pid": proc.pid,
+               "result": None, "delivered": None, "exit": None}
+        if reuse:
+            job["delivered"] = reuse.get("delivered")
+        JOBS.pop(nxt["id"], None)
+        JOBS[jid] = job
+        save_jobs()
+    threading.Thread(target=watch, args=(job,), daemon=True).start()
+
+
+def _spawn(body, proj):
     name = safe_name(body.get("name"))
     pdf = os.path.join(BOOKS, name)
-    if not os.path.exists(pdf):
-        raise ValueError("book not found: " + name)
-    proj = safe_name(body.get("proj") or os.path.splitext(name)[0])
-    with JOBS_LOCK:
-        for j in JOBS.values():
-            if j.get("status") == "running" and j.get("proj") == proj:
-                raise ValueError("project already running: " + proj)
     route = body.get("route") or "auto"
-    if route not in ("auto", "dual", "book"):
-        raise ValueError("bad route")
     cmd = [sys.executable, "-u", os.path.join(ROOT, "run.py"), "translate", pdf, "--route", route]
     limit = body.get("limit")
     if limit:
@@ -197,18 +243,49 @@ def start_job(body):
         if body.get(key):
             cmd += [flag, str(body[key])]
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    return subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", env=env)
-    # Reuse the existing card for this project: retry / resume / sample->full all
-    # continue the SAME project, so update one card in place instead of piling up
-    # duplicate cards. Only spawn a new card when the project has no card yet.
-    reuse = None
+
+
+def start_job(body):
+    name = safe_name(body.get("name"))
+    pdf = os.path.join(BOOKS, name)
+    if not os.path.exists(pdf):
+        raise ValueError("book not found: " + name)
+    proj = safe_name(body.get("proj") or os.path.splitext(name)[0])
+    route = body.get("route") or "auto"
+    if route not in ("auto", "dual", "book"):
+        raise ValueError("bad route")
+    limit = body.get("limit")
     with JOBS_LOCK:
+        for j in JOBS.values():
+            if j.get("proj") == proj and j.get("status") in ("running", "stopping"):
+                raise ValueError("project already running: " + proj)
+        busy = any(j.get("status") in ("running", "stopping") for j in JOBS.values())
+        reuse = None
         for j in JOBS.values():
             if j.get("proj") == proj and j.get("status") not in ("running", "stopping"):
                 reuse = j
                 break
-    jid = reuse["id"] if reuse else "j%d" % int(time.time() * 1000)
+        jid = reuse["id"] if reuse else _new_jid()
+        if busy:
+            # Another book is running -> queue this one. Books run strictly one at
+            # a time (serial) so concurrent requests never pile onto the API rate limit.
+            log = reuse.get("log") if reuse else None
+            if log is None:
+                log = deque(maxlen=4000)
+            log.append("──── 已加入队列（逐本串行，上一本结束后自动开始）────")
+            job = {"id": jid, "book": name, "proj": proj, "route": route,
+                   "limit": int(limit) if limit else None, "titleCn": body.get("titleCn") or "",
+                   "status": "queued", "started": None, "ended": None,
+                   "stage": "queued", "done": 0, "total": 0,
+                   "log": log, "proc": None, "pid": None,
+                   "result": None, "delivered": reuse.get("delivered") if reuse else None,
+                   "exit": None, "queued_at": time.time(), "req": dict(body)}
+            JOBS[jid] = job
+            save_jobs()
+            return job_public(job)
+    proc = _spawn(body, proj)
     log = deque(maxlen=4000)
     if reuse and reuse.get("log"):
         log.extend(list(reuse["log"])[-500:])
@@ -218,7 +295,7 @@ def start_job(body):
            "status": "running", "started": _now(), "ended": None,
            "stage": "classify", "done": 0, "total": 0,
            "log": log, "proc": proc, "pid": proc.pid,
-           "result": None, "delivered": None, "exit": None}
+           "result": None, "delivered": reuse.get("delivered") if reuse else None, "exit": None}
     with JOBS_LOCK:
         JOBS[jid] = job
         save_jobs()
@@ -229,7 +306,17 @@ def start_job(body):
 def stop_job(jid):
     with JOBS_LOCK:
         j = JOBS.get(jid)
-    if not j or j.get("status") != "running":
+    if not j:
+        raise ValueError("job not found")
+    if j.get("status") == "queued":
+        with JOBS_LOCK:
+            j["status"] = "cancelled"
+            j["ended"] = _now()
+            j["log"].append("──── 已取消排队 ────")
+            save_jobs()
+        pump_queue()
+        return {"ok": True}
+    if j.get("status") != "running":
         raise ValueError("job not running")
     j["stopped"] = True
     subprocess.run(["taskkill", "/PID", str(j["pid"]), "/T", "/F"],
@@ -583,6 +670,7 @@ def main():
     args = ap.parse_args()
     os.makedirs(WORK, exist_ok=True)
     load_jobs()
+    pump_queue()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), H)
     print("magic-translator UI: http://127.0.0.1:%d" % args.port, flush=True)
     srv.serve_forever()

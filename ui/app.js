@@ -197,8 +197,9 @@ function renderJobCard(d, el, lite) {
       <button data-act="preview">对照预览</button>
       <button data-act="report">报告</button>
       ${d.delivered ? `<button data-act="final">成品预览</button>` : ""}
+      ${d.status !== "running" ? `<button class="danger" data-act="del">删除</button>` : ""}
     </div>`;
-  const log = !lite && d.log ? `<details class="logbox"><summary>运行日志（${d.log.length} 行）</summary><pre class="log">${esc(d.log.join("\n"))}</pre></details>` : "";
+  const log = !lite && d.log ? `<details class="logbox"><summary>运行日志（${d.log_total || d.log.length} 行）</summary><pre class="log">${esc(d.log.join("\n"))}</pre></details>` : "";
   el.className = "card jobcard " + d.status;
   el.innerHTML = `
     <div class="card-head">
@@ -222,6 +223,14 @@ function renderJobCard(d, el, lite) {
     }
   }
 }
+async function deleteProject(proj, msg) {
+  if (!confirm(msg || `删除工程「${proj}」及其全部工作文件？此操作不可撤销。`)) return;
+  try {
+    const r = await api("/api/delete", { method: "POST", body: JSON.stringify({ proj }) });
+    toast("已删除：" + (r.removed || []).join(", "), "ok");
+    await loadState();
+  } catch (e) { toast(e.message, "err"); }
+}
 async function jobAction(act, d, btn) {
   try {
     if (act === "stop") { await api("/api/stop", { method: "POST", body: JSON.stringify({ id: d.id }) }); toast("已请求停止"); }
@@ -235,6 +244,8 @@ async function jobAction(act, d, btn) {
     } else if (act === "retry") {
       selBook = d.book;
       await startRun({ name: d.book, route: d.route, titleCn: d.titleCn || "", limit: d.limit, force: false });
+    } else if (act === "del") {
+      await deleteProject(d.proj, `删除工程「${d.titleCn || d.book}」？将移除其转写/译文/日志等全部工作文件（不影响书架 PDF 与已交付成品）。`);
     }
   } catch (e) { toast(e.message, "err"); }
 }
@@ -344,6 +355,7 @@ function renderHistory() {
         <button data-pv="${esc(p.name)}">预览</button>
         <button data-rp="${esc(p.name)}">报告</button>
         <button data-go="${esc(p.name)}">续跑</button>
+        <button class="danger" data-del="${esc(p.name)}">删除</button>
       </div>
     </div>`).join("") || "<p class='muted'>暂无工程</p>";
   grid.querySelectorAll("[data-pv]").forEach((b) => b.addEventListener("click", () => {
@@ -351,6 +363,7 @@ function renderHistory() {
     openPreview(b.dataset.pv, p ? p.name + ".pdf" : "");
   }));
   grid.querySelectorAll("[data-rp]").forEach((b) => b.addEventListener("click", () => openReport(b.dataset.rp)));
+  grid.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteProject(b.dataset.del)));
   grid.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
     switchTab("work");
     const book = S.books.find((x) => x.name.replace(/\.pdf$/i, "") === b.dataset.go);
@@ -362,8 +375,18 @@ function renderHistory() {
       <span class="muted">${f.size_mb} MB · ${esc(f.mtime)}</span>
       ${f.name.toLowerCase().endsWith(".pdf") ? `<a href="#" data-fin="${esc(f.name)}">预览</a>` : ""}
       <a href="/api/file?name=${encodeURIComponent(f.name)}" download>下载</a>
+      <a href="#" class="danger" data-delf="${esc(f.name)}">删除</a>
     </li>`).join("") || "<li class='muted'>暂无成品</li>";
   $$("#deliverList [data-fin]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openFinal(a.dataset.fin); }));
+  $$("#deliverList [data-delf]").forEach((a) => a.addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (!confirm(`删除成品文件「${a.dataset.delf}」？此操作不可撤销。`)) return;
+    try {
+      await api("/api/delfile", { method: "POST", body: JSON.stringify({ name: a.dataset.delf }) });
+      toast("已删除：" + a.dataset.delf, "ok");
+      await loadState();
+    } catch (err) { toast(err.message, "err"); }
+  }));
 }
 
 /* ---------------- upload ---------------- */

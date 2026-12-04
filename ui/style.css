@@ -27,6 +27,9 @@ button { font-family: inherit; font-size: 13px; padding: 6px 14px; border: 1px s
 button:hover { border-color: var(--accent); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 8px 22px; }
 button.primary:hover { background: #96331f; color: #fff; }
+button.danger, a.danger { color: #b02a1f; border-color: #e0b4ae; }
+button.danger:hover, a.danger:hover { background: #b02a1f; border-color: #b02a1f; color: #fff; }
+a.danger { text-decoration: none; font-size: 12.5px; padding: 2px 8px; border: 1px solid #e0b4ae; border-radius: 5px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 input, select { font-family: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid var(--line);
   border-radius: 6px; background: #fff; color: var(--ink); }

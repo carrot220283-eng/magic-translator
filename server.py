@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,6 +50,33 @@ def safe_name(s):
     return s
 
 
+def sanitize_proj(s):
+    return re.sub(r"[^\w\-]+", "_", str(s or "")).strip("_") or "book"
+
+
+def _proj_has_data(name):
+    d = os.path.join(WORK, name)
+    return os.path.isdir(d) and any(
+        os.path.exists(os.path.join(d, m))
+        for m in ("llm_usage.jsonl", "meta.json", "layout.json", "src", "trans", "pages"))
+
+
+def resolve_proj(name):
+    """Map a display/book name to the real work dir. The pipeline sanitizes the
+    book stem (spaces -> underscores) unless --proj is given, so the on-disk dir
+    may differ from the job's display proj. Prefer a candidate that actually
+    holds pipeline artifacts (an empty watch-log dir must not mask the real one)."""
+    name = safe_name(name)
+    san = sanitize_proj(name)
+    for cand in dict.fromkeys([name, san]):
+        if _proj_has_data(cand):
+            return cand
+    for cand in dict.fromkeys([name, san]):
+        if os.path.isdir(os.path.join(WORK, cand)):
+            return cand
+    return san
+
+
 def load_jobs():
     global JOBS
     if os.path.exists(JOBS_FILE):
@@ -59,6 +87,21 @@ def load_jobs():
     for j in JOBS.values():
         if j.get("status") == "running":
             j["status"] = "interrupted"
+        if "log" not in j or j["log"] is None:
+            j["log"] = deque(maxlen=4000)
+            pn = safe_name(j.get("proj", ""))
+            for cand in dict.fromkeys([pn, sanitize_proj(pn)]):
+                lp = os.path.join(WORK, cand, "_ui_run.log")
+                if os.path.exists(lp):
+                    try:
+                        with io.open(lp, encoding="utf-8", errors="replace") as f:
+                            for line in f:
+                                j["log"].append(line.rstrip("\n"))
+                    except Exception:
+                        pass
+                    break
+        if "proc" not in j:
+            j["proc"] = None
     save_jobs()
 
 
@@ -247,12 +290,18 @@ def project_state(proj):
 
 
 def list_projects():
-    out = []
+    out, seen = [], set()
     if os.path.isdir(WORK):
         for name in sorted(os.listdir(WORK)):
             if name.startswith("_"):
                 continue
-            st = project_state(name)
+            if not os.path.isdir(os.path.join(WORK, name)):
+                continue
+            rp = resolve_proj(name)
+            if rp in seen:
+                continue
+            seen.add(rp)
+            st = project_state(rp)
             if st:
                 out.append(st)
     return out
@@ -371,15 +420,19 @@ class H(BaseHTTPRequestHandler):
                 if not j:
                     return self._send(404, {"error": "no job"})
                 out = job_public(j)
-                out["log"] = list(j["log"])[-200:]
-                per, tot = common.usage_summary(os.path.join(WORK, j["proj"], "llm_usage.jsonl"))
+                rp = resolve_proj(j["proj"])
+                tail = int(q.get("tail", "0") or 0)
+                full = list(j["log"])
+                out["log"] = full[-tail:] if tail > 0 else full
+                out["log_total"] = len(full)
+                per, tot = common.usage_summary(os.path.join(WORK, rp, "llm_usage.jsonl"))
                 out["usage"] = {"per": per, "tot": tot}
-                out["project"] = project_state(j["proj"])
+                out["project"] = project_state(rp)
                 return self._send(200, out)
             if p == "/api/page":
-                return self._send(200, page_text(safe_name(q.get("proj")), int(q.get("n", "1"))))
+                return self._send(200, page_text(resolve_proj(q.get("proj")), int(q.get("n", "1"))))
             if p == "/api/report":
-                proj = safe_name(q.get("proj"))
+                proj = resolve_proj(q.get("proj"))
                 for name in ("REPORT.md", "BLOCKED.md"):
                     fp = os.path.join(WORK, proj, name)
                     if os.path.exists(fp):
@@ -388,7 +441,7 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/img":
                 which = q.get("which", "src")
                 if which == "src":
-                    proj = safe_name(q.get("proj"))
+                    proj = resolve_proj(q.get("proj"))
                     n = int(q.get("n", "1"))
                     fp = os.path.join(WORK, proj, "pages", "p%04d.jpg" % n)
                     if os.path.exists(fp):
@@ -481,6 +534,31 @@ class H(BaseHTTPRequestHandler):
                                    cwd=ROOT, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", env=env, timeout=120)
                 return self._send(200, {"ok": p.returncode == 0, "output": p.stdout + p.stderr})
+            if u.path == "/api/delete":
+                name = safe_name(body.get("proj"))
+                rp = resolve_proj(name)
+                for j in JOBS.values():
+                    if j["status"] in ("running", "stopping") and resolve_proj(j["proj"]) == rp:
+                        return self._send(409, {"error": "该项目正在运行，请先停止再删除"})
+                removed = []
+                for cand in dict.fromkeys([name, sanitize_proj(name)]):
+                    d = os.path.join(WORK, cand)
+                    if os.path.isdir(d):
+                        shutil.rmtree(d)
+                        removed.append(cand)
+                for jid in [k for k, j in JOBS.items()
+                            if j["status"] not in ("running", "stopping")
+                            and resolve_proj(j["proj"]) == rp]:
+                    del JOBS[jid]
+                save_jobs()
+                return self._send(200, {"ok": True, "removed": removed})
+            if u.path == "/api/delfile":
+                name = safe_name(body.get("name"))
+                fp = os.path.join(DELIVER, name)
+                if not os.path.isfile(fp):
+                    return self._send(404, {"error": "no such file"})
+                os.remove(fp)
+                return self._send(200, {"ok": True, "removed": name})
             return self._send(404, {"error": "no route"})
         except Exception as e:
             return self._send(500, {"error": str(e)})

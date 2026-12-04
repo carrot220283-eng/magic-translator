@@ -43,13 +43,20 @@ def validate_book_page(items, trans):
         if bad:
             fails.append("bad chars %s in %s" % ("".join(bad), k))
         if t.count("“") != t.count("”"):
-            fails.append("unbalanced quotes %s" % k)
+            warns.append("unbalanced quotes within %s (may span paragraphs)" % k)
         if kind in VERBATIM_KINDS and t.strip() != en.strip():
             fails.append("verbatim kind changed %s" % k)
         c = sum(1 for ch in t if CJK(ch))
         l = sum(1 for ch in t if "a" <= ch.lower() <= "z")
+        if kind == "body" and c == 0 and l > 0:
+            warns.append("untranslated body fragment %s" % k)
         if kind == "body" and l > 40 and l > c * 1.5:
             warns.append("maybe untranslated %s" % k)
+    # page-level curly-quote balance (quotations may span extracted paragraphs)
+    po = sum(t.count("“") for t in trans.values())
+    pc = sum(t.count("”") for t in trans.values())
+    if po != pc:
+        fails.append("page unbalanced quotes (open=%d close=%d)" % (po, pc))
     return fails, warns
 
 
@@ -75,6 +82,10 @@ def translate_one(cfg, proj, layout_page, g, usage, force=False):
     else:
         model = "(verbatim)"
     ordered = {k: trans.get(k, "") for k, _, _ in items}
+    nv = [k for k, en, kind in items if kind not in VERBATIM_KINDS]
+    norm = translate.normalize_quotes([ordered[k] for k in nv])
+    for k, v in zip(nv, norm):
+        ordered[k] = translate.tidy_punct(v)
     fails, warns = validate_book_page(items, ordered)
     translate.write_lines(tp, ["[%s] %s" % (k, ordered[k]) for k, _, _ in items])
     if fails:
@@ -103,6 +114,10 @@ def repair_one(cfg, proj, layout_page, problems, g, usage):
     for k, en, kind in items:
         if kind in VERBATIM_KINDS:
             got[k] = en
+    nv = [k for k, en, kind in items if kind not in VERBATIM_KINDS]
+    norm = translate.normalize_quotes([got[k] for k in nv])
+    for k, v in zip(nv, norm):
+        got[k] = translate.tidy_punct(v)
     fails, warns = validate_book_page(items, got)
     translate.write_lines(tp, ["[%s] %s" % (k, got[k]) for k, _, _ in items])
     if fails:

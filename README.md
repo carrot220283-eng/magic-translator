@@ -171,7 +171,7 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
 - 审计 warn 项（如 card→牌 一致性、个别欧化被动句）由强模型抽检列出供人工复核，不阻塞交付；
   fail 项才触发定向返修，返修用尽则 BLOCKED 停建。
 
-## 对上游脚本的改动（仅 2 处防御性修复，质量门原样复用）
+## 对上游脚本的改动（仅 3 处防御性修复，质量门判定标准不变）
 
 镜像来的 `upstream/scripts/` 全部质量门（check_dual / check_book / glyphchk / qa）逻辑未改。
 只补了两个会让流程崩溃的上游 bug：
@@ -181,6 +181,13 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
 2. `build_dual.py` / `build_book.py`：`set_toc` 前对书签层级归一（首项强制 level 1、
    每级 ≤ 上一级 +1），避免转写偶发把节标题排在章标题前时 PyMuPDF 抛
    `hierarchy level of item 0 must be 1`。
+3. `check_book.py`：引号平衡改为**页级**判定。一句引语常被劣质 OCR 文字层拆成多段
+   （开引号在前段、闭引号在后段），原「逐段 “ ” 必须平衡」会把合法跨段引语误判 FAIL
+   而卡死整本书。现逐段不平衡降为 warn，**整页 “ ” 总数不平衡才 FAIL**（与 check_dual
+   的引号 warn 哲学一致）；ASCII 直引号仍逐段 FAIL。另加 body 段「零中文」碎片 warn 供复核。
+
+配套地，`mt/` 侧加了 ASCII 引号→全角的页级流式归一（`normalize_quotes`）、碎片全译与跨段
+引语的提示词约束，从源头减少这类问题。这些都不放宽验收：成品仍须过 check_book/glyphchk/qa 全部门。
 
 ## 已知边界
 

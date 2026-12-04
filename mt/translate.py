@@ -82,6 +82,31 @@ def tidy_punct(s):
     return s
 
 
+def normalize_quotes(texts):
+    """Convert any ASCII double quote to a full-width curly quote, choosing
+    open/close by streaming state across the page (in paragraph order). Existing
+    curly quotes update the state too, so a quotation split across paragraphs
+    still opens in the first and closes in the last. Pure punctuation fix."""
+    open_state = False
+    out = []
+    for s in texts:
+        buf = []
+        for ch in s:
+            if ch == "“":
+                open_state = True
+                buf.append(ch)
+            elif ch == "”":
+                open_state = False
+                buf.append(ch)
+            elif ch == '"':
+                buf.append("”" if open_state else "“")
+                open_state = not open_state
+            else:
+                buf.append(ch)
+        out.append("".join(buf))
+    return out
+
+
 def assemble(plan, translated):
     out = []
     for k, v in plan:
@@ -91,7 +116,7 @@ def assemble(plan, translated):
             out.append("[NOTE] " + tidy_punct(translated[v]))
         else:
             out.append(tidy_punct(translated[v]))
-    return out
+    return normalize_quotes(out)
 
 
 def terms_for_mt(g):
@@ -283,7 +308,8 @@ def translate_ids(cfg, items, g, usage_path=None, tag=""):
                               usage_path=usage_path, tag=tag + ":" + k)
             p = parse_ids(one, [k])
             got[k] = p[k] if p else one.strip()
-    return {k: tidy_punct(v) for k, v in got.items()}, model
+    norm = normalize_quotes([got[k] for k in ids])
+    return {k: tidy_punct(v) for k, v in zip(ids, norm)}, model
 
 
 def src_sanity(src_lines):

@@ -58,7 +58,14 @@ def translate_ids_system(g):
             "\n\nINPUT/OUTPUT PROTOCOL: you receive paragraphs tagged \"[id] text\". "
             "Output EXACTLY one line per paragraph, same ids, same order: \"[id] 译文\". "
             "Never merge, split, add or drop paragraphs. Translate the caption text of "
-            "figure captions but keep the Figure N / Fig. N / PHOTO N number in English.")
+            "figure captions but keep the Figure N / Fig. N / PHOTO N number in English.\n\n"
+            "FRAGMENTS & QUOTATIONS: the source is sometimes split mid-sentence, so a "
+            "paragraph may be a short fragment (e.g. \"balls . . . \\\"\"). Translate EVERY "
+            "fragment fully into Chinese - never leave English words behind (only the "
+            "allowed headings/labels/terms/numbers stay English). A spoken quotation may "
+            "span several paragraphs: put the opening “ in the first and the closing ” in "
+            "the last; do NOT force each paragraph to balance its own quotes. Always use "
+            "full-width “ ”, never ASCII \". Drop stray OCR artifacts such as a lone '/'.")
 
 
 def translate_ids_user(items):
@@ -108,6 +115,7 @@ REPAIR_IDS_SYSTEM = """You are the senior repair translator for a reflowed-book 
 - Headings (chapter/part/section) and field labels must be copied VERBATIM from source (they stay English).
 - Figure captions: translate the caption text, keep the Figure N / Fig. N / PHOTO N number in English.
 - Fix every reported failure. Forbidden characters in text: | ` * _ < > \\ { } ^ ~ and ASCII double quotes. Use full-width Chinese punctuation.
+- Translate EVERY fragment fully into Chinese (short mid-sentence pieces too) - never leave English words behind except allowed headings/labels/terms/numbers. A quotation may span paragraphs: opening “ in the first, closing ” in the last; the page must balance overall, not each paragraph. Convert any ASCII " to full-width “ ”. Drop stray OCR artifacts like a lone '/'.
 - Obey all translation rules and the glossary. No commentary, no code fences."""
 
 

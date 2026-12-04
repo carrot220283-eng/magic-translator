@@ -171,7 +171,7 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
 - 审计 warn 项（如 card→牌 一致性、个别欧化被动句）由强模型抽检列出供人工复核，不阻塞交付；
   fail 项才触发定向返修，返修用尽则 BLOCKED 停建。
 
-## 对上游脚本的改动（仅 3 处防御性修复，质量门判定标准不变）
+## 对上游脚本的改动（防御性修复，质量门判定标准不变）
 
 镜像来的 `upstream/scripts/` 全部质量门（check_dual / check_book / glyphchk / qa）逻辑未改。
 只补了两个会让流程崩溃的上游 bug：
@@ -185,6 +185,10 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
    （开引号在前段、闭引号在后段），原「逐段 “ ” 必须平衡」会把合法跨段引语误判 FAIL
    而卡死整本书。现逐段不平衡降为 warn，**整页 “ ” 总数不平衡才 FAIL**（与 check_dual
    的引号 warn 哲学一致）；ASCII 直引号仍逐段 FAIL。另加 body 段「零中文」碎片 warn 供复核。
+4. `mt/extract_a.py`（路线 A 抽取，本仓库自有）：插图保存原用
+   `pymupdf.Pixmap(csGRAY, IRect, samples, 0)`，该签名在 PyMuPDF 2.1 失效并被静默 `except`
+   吞掉，导致**所有插图丢失**（真实书 65 张图全没）。改用 `PIL.Image.fromarray(...).save()`
+   保存，失败写 stderr 不再静默。修复后插图全部保留，重排版成品含图。
 
 配套地，`mt/` 侧加了 ASCII 引号→全角的页级流式归一（`normalize_quotes`）、碎片全译与跨段
 引语的提示词约束，从源头减少这类问题。这些都不放宽验收：成品仍须过 check_book/glyphchk/qa 全部门。

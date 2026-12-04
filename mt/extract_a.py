@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import sys
 
 import numpy as np
 import pymupdf
@@ -106,11 +107,12 @@ def _orient_and_save(doc, page, xref, rect, out_path):
                     best_err, best = err, cand
         if best is None:
             return False
-        h, w = best.shape
-        out = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, w, h), best.astype(np.uint8).tobytes(), 0)
-        out.save(out_path, jpg_quality=88)
+        from PIL import Image
+        arr = np.ascontiguousarray(best.astype(np.uint8))
+        Image.fromarray(arr, mode="L").save(out_path, quality=88)
         return True
-    except Exception:
+    except Exception as e:
+        sys.stderr.write("[extract_a] figure save failed (xref=%s): %s\n" % (xref, e))
         return False
 
 

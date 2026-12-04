@@ -199,12 +199,25 @@ def start_job(body):
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace", env=env)
-    jid = "j%d" % int(time.time() * 1000)
+    # Reuse the existing card for this project: retry / resume / sample->full all
+    # continue the SAME project, so update one card in place instead of piling up
+    # duplicate cards. Only spawn a new card when the project has no card yet.
+    reuse = None
+    with JOBS_LOCK:
+        for j in JOBS.values():
+            if j.get("proj") == proj and j.get("status") not in ("running", "stopping"):
+                reuse = j
+                break
+    jid = reuse["id"] if reuse else "j%d" % int(time.time() * 1000)
+    log = deque(maxlen=4000)
+    if reuse and reuse.get("log"):
+        log.extend(list(reuse["log"])[-500:])
+        log.append("──── 续跑 / 重试（复用本卡片，进度自动续接）────")
     job = {"id": jid, "book": name, "proj": proj, "route": route,
            "limit": int(limit) if limit else None, "titleCn": body.get("titleCn") or "",
            "status": "running", "started": _now(), "ended": None,
            "stage": "classify", "done": 0, "total": 0,
-           "log": deque(maxlen=4000), "proc": proc, "pid": proc.pid,
+           "log": log, "proc": proc, "pid": proc.pid,
            "result": None, "delivered": None, "exit": None}
     with JOBS_LOCK:
         JOBS[jid] = job

@@ -1,0 +1,114 @@
+# -*- coding: utf-8 -*-
+"""Shared helpers: glossary freeze, usage accounting, reports, delivery names."""
+import io
+import json
+import os
+import re
+import time
+
+from . import llm, prompts
+from .workers import say
+
+
+def load_json(path, default=None):
+    if os.path.exists(path):
+        with io.open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return default
+
+
+def save_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def parse_json_reply(text):
+    t = text.strip()
+    t = re.sub(r"^```[a-zA-Z]*\s*", "", t)
+    t = re.sub(r"\s*```$", "", t)
+    a, b = t.find("{"), t.rfind("}")
+    if a >= 0 and b > a:
+        return json.loads(t[a:b + 1])
+    raise ValueError("no JSON object in reply")
+
+
+def get_glossary(cfg, proj, sample_text, usage_path, force=False):
+    """Frozen book-wide glossary. Created once, reused on every later run."""
+    gj = os.path.join(proj, "GLOSSARY.json")
+    if os.path.exists(gj) and not force:
+        return load_json(gj)
+    text, model = llm.chat(cfg, "glossary",
+                           [{"role": "system", "content": prompts.GLOSSARY_SYSTEM},
+                            {"role": "user", "content": prompts.GLOSSARY_USER.format(sample=sample_text)}],
+                           usage_path=usage_path, tag="glossary")
+    try:
+        g = parse_json_reply(text)
+    except Exception:
+        text, model = llm.chat(cfg, "glossary",
+                               [{"role": "system", "content": prompts.GLOSSARY_SYSTEM},
+                                {"role": "user", "content": prompts.GLOSSARY_USER.format(sample=sample_text)},
+                                {"role": "user", "content": "Output STRICT JSON only."}],
+                               usage_path=usage_path, tag="glossary:retry")
+        g = parse_json_reply(text)
+    g.setdefault("keep_english", [])
+    g.setdefault("translate_pairs", [])
+    g.setdefault("notes", "")
+    g["keep_english"] = [str(t).strip() for t in g["keep_english"] if str(t).strip()][:80]
+    g["translate_pairs"] = [p for p in g["translate_pairs"]
+                            if isinstance(p, dict) and p.get("source") and p.get("target")][:40]
+    save_json(gj, g)
+    md = ["# 术语表（冻结）", "", "模型：%s" % model, "",
+          "## 保留英文（全书统一）", ", ".join(g["keep_english"]) or "（无）", "",
+          "## 固定译法"]
+    md += ["- %s → %s" % (p["source"], p["target"]) for p in g["translate_pairs"]]
+    md += ["", "## 说明", g.get("notes", "")]
+    with io.open(os.path.join(proj, "GLOSSARY.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(md) + "\n")
+    say("glossary frozen: %d keep-english, %d pairs (%s)"
+        % (len(g["keep_english"]), len(g["translate_pairs"]), model))
+    return g
+
+
+def usage_summary(usage_path):
+    per, tot = {}, {"calls": 0, "ok": 0, "prompt": 0, "completion": 0}
+    if not os.path.exists(usage_path):
+        return per, tot
+    with io.open(usage_path, encoding="utf-8") as f:
+        for ln in f:
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            k = "%s/%s" % (r.get("stage"), r.get("model"))
+            e = per.setdefault(k, {"calls": 0, "ok": 0, "prompt": 0, "completion": 0, "seconds": 0.0})
+            e["calls"] += 1
+            tot["calls"] += 1
+            if r.get("ok"):
+                e["ok"] += 1
+                tot["ok"] += 1
+            e["prompt"] += r.get("prompt_tokens") or 0
+            e["completion"] += r.get("completion_tokens") or 0
+            e["seconds"] += r.get("elapsed_s") or 0
+            tot["prompt"] += r.get("prompt_tokens") or 0
+            tot["completion"] += r.get("completion_tokens") or 0
+    return per, tot
+
+
+def unique_deliver_name(dest, base):
+    """Never overwrite an existing deliverable without asking: pick a fresh name."""
+    stem = os.path.splitext(base)[0]
+    final = os.path.join(dest, stem + ".pdf")
+    if not os.path.exists(final):
+        return base
+    tag = time.strftime("%Y%m%d-%H%M%S")
+    return "%s（%s）.pdf" % (stem, tag)
+
+
+def write_report(proj, title, lines):
+    path = os.path.join(proj, "REPORT.md")
+    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# %s\n\n" % title)
+        f.write("\n".join(lines) + "\n")
+    return path

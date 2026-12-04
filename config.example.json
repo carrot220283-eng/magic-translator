@@ -1,0 +1,84 @@
+{
+  "providers": {
+    "maas": {
+      "base_url": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+      "api_key": "YOUR_API_KEY_HERE",
+      "api_key_env": "MAGIC_MAAS_KEY"
+    }
+  },
+
+  "stages": {
+    "glossary": {
+      "provider": "maas",
+      "model": "qwen4-max",
+      "fallbacks": ["qwen3.8-max", "deepseek-v4-pro"],
+      "temperature": 0.2,
+      "max_tokens": 8192
+    },
+    "transcribe": {
+      "provider": "maas",
+      "model": "qwen3-vl-plus",
+      "fallbacks": ["qwen3.5-ocr", "qwen-vl-ocr"],
+      "temperature": 0,
+      "max_tokens": 8192
+    },
+    "translate": {
+      "provider": "maas",
+      "model": "qwen3.8-flash",
+      "mode": "chat",
+      "fallbacks": [
+        {"model": "qwen3.7-flash", "mode": "chat"},
+        {"model": "qwen-plus", "mode": "chat"},
+        {"model": "qwen4-max", "mode": "chat"}
+      ],
+      "temperature": 0,
+      "max_tokens": 8192,
+      "source_lang": "English",
+      "target_lang": "Chinese"
+    },
+    "repair_vision": {
+      "provider": "maas",
+      "model": "qwen3-vl-plus",
+      "fallbacks": ["qwen3.5-ocr", "qwen-vl-ocr"],
+      "temperature": 0,
+      "max_tokens": 8192
+    },
+    "repair_text": {
+      "provider": "maas",
+      "model": "qwen4-max",
+      "fallbacks": ["qwen3.8-max", "deepseek-v4-pro"],
+      "temperature": 0,
+      "max_tokens": 8192
+    },
+    "audit": {
+      "provider": "maas",
+      "model": "qwen4-max",
+      "fallbacks": ["qwen3.8-max", "qwen3-vl-plus"],
+      "temperature": 0,
+      "max_tokens": 4096
+    },
+    "extract_code": {
+      "provider": "maas",
+      "model": "qwen4-max",
+      "fallbacks": ["qwen3-coder-flash", "deepseek-v4-pro"],
+      "temperature": 0,
+      "max_tokens": 16384
+    }
+  },
+
+  "runtime": {
+    "workers": 4,
+    "retries": 2,
+    "timeout_s": 300,
+    "dpi": 200,
+    "unit_threshold": 120,
+    "unit_pages": 50,
+    "repair_rounds": 2,
+    "audit_pages": 3,
+    "fonts_dir": "C:/Windows/Fonts",
+    "books_dir": "books",
+    "work_dir": "work",
+    "deliver_dir": "deliver",
+    "models_lock": "models.lock.json"
+  }
+}

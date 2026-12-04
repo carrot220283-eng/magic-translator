@@ -1,0 +1,165 @@
+# magic-translator
+
+基于 [magic-book-translation](https://github.com/carrot220283-eng/magic-book-translation) skill 的
+**模型路由翻译系统**：把整本英文魔术书做成中文成品 PDF，每个环节用最适合的模型，
+且所有模型都可随时替换。
+
+- 路线 A（矢量文字书）→ 抽取 → 翻译 → **A4 重排中文版**
+- 路线 B/C（扫描书）→ 200dpi 页图 → 视觉转写 → 翻译 → **左译文 / 右原页对照版** + 原文转写 txt
+
+质量不靠降级输入省钱：页图固定 200dpi（skill 铁律），省钱靠**按环节路由** +
+**脚本质量门** + **失败自动升级模型** + **强模型抽检审计**。
+
+## 快速开始
+
+**从 GitHub 新克隆后先初始化**（仓库不含密钥、不含上游镜像）：
+
+```powershell
+# 1. 拉取上游 skill 脚本镜像（jsdelivr，github 直连超时时也能用）
+Get-Content fetch_upstream.ps1 -Raw | Invoke-Expression
+# 2. 打上防御性补丁（见下文「对上游脚本的改动」）
+python apply_patches.py
+# 3. 配置密钥：复制 config.example.json 为 config.json 填入 api_key，
+#    或设置环境变量 MAGIC_MAAS_KEY（config.json 已被 .gitignore 排除）
+# 4. 依赖：pymupdf fonttools pypdfium2 requests Pillow
+```
+
+```powershell
+$py = "C:\Users\PC\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
+
+# 1. 刷新模型目录，检查各阶段模型链是否可用
+& $py run.py models
+
+# 2. 翻译一本书（自动判型选路线；可断点续跑）
+& $py run.py translate "books\某本书.pdf" --title-cn 中文书名
+
+# 3. 查看进度 / 报告 / 用量
+& $py run.py status work\某本书
+
+# 4. 成品在 deliver\（对照版附「原文转写.txt」）
+```
+
+常用选项：
+
+| 选项 | 作用 |
+|---|---|
+| `--route auto\|dual\|book` | 强制路线（auto=先 classify，A→book，B/C→dual） |
+| `--limit N` | 只跑前 N 页（试产样张，先验收口径再全量） |
+| `--workers N` | 并行页数（默认 4） |
+| `--set stage=model` | **替换某阶段主模型**（持久化到 config.json） |
+| `--force` | 忽略缓存重做 |
+| `--no-deliver` | 只构建+QA，不复制到 deliver/ |
+| `--dpi N` | 页图 dpi（默认 200，不建议改） |
+
+## 模型路由（config.json → stages）
+
+| 阶段 | 干什么 | 默认模型 | 回退链 |
+|---|---|---|---|
+| glossary | 一次性术语表裁决（冻结全书） | qwen4-max | qwen3.8-max → deepseek-v4-pro |
+| transcribe | 看图转写英文（逐页） | qwen3-vl-plus | qwen3.5-ocr → qwen-vl-ocr |
+| translate | 英→中（逐页，编号协议） | qwen3.8-flash (chat) | qwen3.7-flash → qwen-plus → qwen4-max |
+| repair_vision | 转写失败返修（看图） | qwen3-vl-plus | qwen3.5-ocr → qwen-vl-ocr |
+| repair_text | 翻译失败返修（强模型） | qwen4-max | qwen3.8-max → deepseek-v4-pro |
+| audit | 文本+渲染图抽检审计 | qwen4-max | qwen3.8-max → qwen3-vl-plus |
+| extract_code | （预留）复杂书抽取代码生成 | qwen4-max | qwen3-coder-flash → deepseek-v4-pro |
+
+翻译默认走 **chat 编号协议**（`L001| 译文` / `[id] 译文`），模型选 **qwen3.8-flash**。
+这是实测决定的（`experiment_translate.py`，同一页同一术语表强制各模型对比，魔术术语保留数）：
+
+| 模型 | 术语保留 | 结论 |
+|---|---|---|
+| qwen-flash | 0/5 | 即使给全规则+术语表仍把术语全译成中文，**不可用** |
+| qwen3.7-flash | 5/5 | 可用（备选） |
+| **qwen3.8-flash** | **5/5** | **默认**：flash 档便宜，且术语/字段标签/图号全保留 |
+| qwen-plus | 4/5 | 漏 break，备选 |
+| qwen4-max | 5/5 | 强模型，留给审计/返修，不做逐页翻译主力 |
+
+专用 MT 模型（qwen-mt-plus）虽然快，但不守规则：术语表不生效、压缩式译文低于
+check_dual 的 0.35 字数比下限，故**不作默认**。MT 仍保留为可选：把 translate 阶段改成
+`"model": "qwen-mt-plus", "mode": "mt"` 即走整页一次调用的 MT 通道（行数不齐自动回退 chat）。
+
+## 可替换机制（应对模型下线/换代）
+
+1. **配置即路由**：代码里没有任何硬编码模型名，全部来自 `config.json` 的 stages。
+   换模型 = 改配置或 `--set stage=model`，不用改代码。
+2. **目录校验**：`run.py models` 拉 `/models` 写 `models.lock.json`；运行时若配置的
+   模型不在目录里，自动剔除并走回退链；整条链都不可用才报错。
+3. **失败自动升级**：429/5xx/超时 → 同模型重试（退避）；400/模型不存在 → 换下一个
+   候选；翻译质量门失败 → 定向返修（repair_text 用强模型）；仍失败 → BLOCKED 报告，
+   绝不带病交付。
+4. **多供应商**：`providers` 可加多个 base_url/api_key，每个阶段独立指定 provider。
+   API key 支持环境变量（`api_key_env`，优先于明文）。
+5. **用量记账**：每次调用写 `work/<proj>/llm_usage.jsonl`（阶段/模型/tokens/耗时/成败），
+   `run.py status` 汇总，方便核算成本与换模型决策。
+
+## 流水线与质量门
+
+```
+classify → extract_pages(200dpi) / extract_a(矢量抽取)
+        → [≥120页自动拆 units ~50页/单元]
+        → transcribe(视觉) / glossary(冻结)
+        → translate(编号协议+术语表)
+        → merge_units → check_dual / check_book   ← 权威脚本门，bad=0 才继续
+        → repair 循环(≤2轮，定向返修失败页)
+        → audit(强模型抽3内容页+渲染图)
+        → mk_fonts → build → glyphchk(无缺字) → qa(双引擎/字体/页码/渲染抽检)
+        → deliver(原子交付；同名成品自动加时间戳，绝不覆盖)
+```
+
+- 门失败且返修用尽 → 写 `BLOCKED.md`（逐页原因），退出码 2，**不构建不交付**。
+- 断点续跑：src/trans/layout 等文件存在即跳过；`--force` 重做。
+- 术语表 `GLOSSARY.json` 一经生成即冻结复用（全书一致性的锚）。
+
+## 目录
+
+```
+magic-translator/
+  config.json          路由与运行时配置（唯一需要改的文件）
+  run.py               CLI 入口
+  mt/                  系统包（llm/prompts/translate/workers/pipeline_dual/pipeline_book/extract_a/…）
+  upstream/            原 skill 仓库镜像（scripts 质量门/构建/字体/QA 全部复用，零 token）
+  books/               源 PDF
+  work/<proj>/         中间产物 + REPORT.md + llm_usage.jsonl
+  deliver/             成品
+  make_test_books.py   合成测试书生成器（test_scan.pdf / test_vector.pdf）
+```
+
+## 验证结果（合成测试书，端到端实跑）
+
+用 `make_test_books.py` 生成两本无版权测试书（各 6 页：封面/目录/章扉/正文含
+EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图），实跑两条路线：
+
+| 路线 | 测试书 | 结构门 | QA | 术语保留 | 抽检审计 | 交付 |
+|---|---|---|---|---|---|---|
+| C 对照版 | test_scan.pdf（纯图） | check_dual bad=0 | PASS | 9/9 | warn（仅风格小疵） | 左译文右原页 PDF + 原文转写 txt |
+| A 重排 | test_vector.pdf（矢量） | check_book bad=0 | PASS | 8/8 | warn | A4 中文版 PDF |
+
+- 字段标签 EFFECT:/METHOD:、图号 Figure N 全部保留英文；ASCII 直引号 0；
+  全角标点前杂散空格 0（`tidy_punct` 清理）；glyphchk 无缺字（无豆腐块）。
+- 路由经济性（路线 C 单次实跑）：transcribe 视觉模型 6 次（17808 in / 328 out，
+  图 token 为主、输出极省）；translate flash 4 次（2583 in / 20988 out）；
+  glossary+audit 强模型 qwen4-max 仅 3 次。**强模型只做一次性裁决与抽检，不做逐页主力。**
+- 可替换机制实测（`test_replaceable.py`）：`--set` 换主模型生效；配置模型不在目录→自动剔除走回退；
+  主模型填假名→真实调用自动由回退模型应答。全部通过。
+- 审计 warn 项（如 card→牌 一致性、个别欧化被动句）由强模型抽检列出供人工复核，不阻塞交付；
+  fail 项才触发定向返修，返修用尽则 BLOCKED 停建。
+
+## 对上游脚本的改动（仅 2 处防御性修复，质量门原样复用）
+
+镜像来的 `upstream/scripts/` 全部质量门（check_dual / check_book / glyphchk / qa）逻辑未改。
+只补了两个会让流程崩溃的上游 bug：
+
+1. `glyphchk.py`：原硬编码检查 `HV.ttf`，但 book 路线字体产物是 `HVBook.ttf`，导致路线 A
+   永远报缺字体。改为按 `--kind` 选字体名（book→HVBook.ttf）。
+2. `build_dual.py` / `build_book.py`：`set_toc` 前对书签层级归一（首项强制 level 1、
+   每级 ≤ 上一级 +1），避免转写偶发把节标题排在章标题前时 PyMuPDF 抛
+   `hierarchy level of item 0 must be 1`。
+
+## 已知边界
+
+- 路线 A 的抽取用**内置启发式**（相对字号判类/页眉脚剔除/跨页合并/插图 8 变换定向），
+  是对 skill「每书手写 extract.py」的实用替代；阈值在 runtime `extract_*` 可调。
+  特别复杂的书（多栏/花体/大量侧注）可能需要人工调阈值或走 extract_code 阶段。
+- 路线 B 的旧 OCR 文字层**永不**作为转写基准（skill 铁律，Al Baker 丢 581 行事故）。
+- 交付/覆盖已有成品前系统只加时间戳另存，不删除任何用户文件。
+- 字体依赖 `C:/Windows/Fonts`（msyh.ttc / times.ttf / timesbd.ttf），可在 runtime.fonts_dir 改。

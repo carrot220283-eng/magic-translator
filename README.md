@@ -189,6 +189,10 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
    `pymupdf.Pixmap(csGRAY, IRect, samples, 0)`，该签名在 PyMuPDF 2.1 失效并被静默 `except`
    吞掉，导致**所有插图丢失**（真实书 65 张图全没）。改用 `PIL.Image.fromarray(...).save()`
    保存，失败写 stderr 不再静默。修复后插图全部保留，重排版成品含图。
+5. `qa.py`：对照版页脚「译文 N」的编号正则原用 `\s*`，会**跨过换行**吞掉正文首行的
+   编号步骤（如页脚 `…译文` 换行后正文 `10. 假装把球…` 被误读成「译文 10」），把合法
+   页误判成「part 10 without a part 1」而 QA FAIL。改为 `[ \t]*` 不跨行。属误报修复，
+   配对验收逻辑本身不变。
 
 配套地，`mt/` 侧加了 ASCII 引号→全角的页级流式归一（`normalize_quotes`）、碎片全译与跨段
 引语的提示词约束，从源头减少这类问题。这些都不放宽验收：成品仍须过 check_book/glyphchk/qa 全部门。

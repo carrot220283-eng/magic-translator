@@ -11,6 +11,11 @@ Patches (quality gates untouched; builders/robustness only):
                     level 1, no level jumps) to avoid ValueError on books
                     whose first heading is a section.
   - build_book.py : same TOC normalization for bookmarks.
+  - check_book.py : quote-balance judged per page (not per paragraph) so a quote
+                    split across OCR fragments is not falsely failed.
+  - qa.py         : part-number footer regex uses [ \t]* not \s* so it cannot
+                    cross the newline and swallow the body's numbered step
+                    (e.g. "译文\n10. ..." misread as part 10 -> false FAIL).
 """
 import os
 import shutil

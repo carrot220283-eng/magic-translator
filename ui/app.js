@@ -441,16 +441,22 @@ function renderHistory() {
 async function upload(file) {
   if (!file) return;
   if (!/\.pdf$/i.test(file.name)) return toast("只接受 PDF 文件", "err");
-  if (file.size > 300 * 1048576) return toast("文件超过 300MB", "err");
-  toast("上传中：" + file.name);
+  const mb = file.size / 1048576;
+  toast(`上传中：${file.name}（${mb.toFixed(1)} MB）…`);
   try {
     const r = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method: "PUT", body: file });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "上传失败");
+    let d = {};
+    try { d = await r.json(); } catch (_) { /* non-JSON error body */ }
+    if (!r.ok) throw new Error(d.error || `服务器返回 ${r.status}`);
     toast("已上传：" + d.name, "ok");
     await loadState();
     selectBook(d.name);
-  } catch (e) { toast("上传失败：" + e.message, "err"); }
+  } catch (e) {
+    const msg = (e && e.message) || String(e);
+    const hint = /Failed to fetch|NetworkError|load failed/i.test(msg)
+      ? "（连接中断：文件可能过大或网络不稳，请重试）" : "";
+    toast("上传失败：" + msg + hint, "err");
+  }
 }
 
 /* ---------------- tabs & wiring ---------------- */

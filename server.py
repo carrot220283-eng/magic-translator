@@ -490,6 +490,18 @@ class H(BaseHTTPRequestHandler):
             return {}
         return json.loads(self.rfile.read(n).decode("utf-8"))
 
+    def _read_body(self, n):
+        """Read exactly n bytes, looping until complete (a single rfile.read(n)
+        can return short on large uploads). Raises on premature disconnect."""
+        chunks, got = [], 0
+        while got < n:
+            b = self.rfile.read(min(n - got, 4 * 1024 * 1024))
+            if not b:
+                raise IOError("upload incomplete: got %d of %d bytes" % (got, n))
+            chunks.append(b)
+            got += len(b)
+        return b"".join(chunks)
+
     def _file(self, path, ctype, download=None):
         if not os.path.isfile(path):
             return self._send(404, {"error": "not found"})
@@ -618,17 +630,21 @@ class H(BaseHTTPRequestHandler):
             if not name.lower().endswith(".pdf"):
                 return self._send(400, {"error": "only .pdf"})
             n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > 300 * 1048576:
-                return self._send(400, {"error": "bad size (0-300MB)"})
+            if n <= 0 or n > 1024 * 1048576:
+                return self._send(400, {"error": "bad size (0-1024MB)"})
             os.makedirs(BOOKS, exist_ok=True)
-            data = self.rfile.read(n)
+            data = self._read_body(n)
             if not data[:5].startswith(b"%PDF-"):
                 return self._send(400, {"error": "not a PDF file"})
             with open(os.path.join(BOOKS, name), "wb") as f:
                 f.write(data)
             return self._send(200, {"name": name, "size_mb": round(n / 1048576.0, 2)})
         except Exception as e:
-            return self._send(500, {"error": str(e)})
+            sys.stderr.write("[upload] %s: %s\n" % (type(e).__name__, e))
+            try:
+                return self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
+            except Exception:
+                pass
 
     # ---- POST
     def do_POST(self):

@@ -47,7 +47,7 @@ async function loadState() {
   try {
     S = await api("/api/state");
     $("#health").classList.remove("down");
-    renderBooks(); renderRoutes(); renderPricing(); renderHistory(); renderJobArea();
+    renderBooks(); renderRoutes(); renderNight(); renderPricing(); renderHistory(); renderJobArea();
     if (!activeJobId) {
       const run = S.jobs.find((j) => j.status === "running");
       if (run) activeJobId = run.id;
@@ -390,6 +390,48 @@ function priceRow(m, v) {
     <td><button class="danger pr-del">移除</button></td>
   </tr>`;
 }
+/* ---------------- night / off-peak model switch ---------------- */
+function renderNight() {
+  const n = S.night;
+  if (!n) return;
+  const box = $("#nightOn");
+  if (box && document.activeElement !== box) box.checked = !!n.enabled;
+  const info = $("#nightInfo");
+  if (info) {
+    const rows = (n.providers || []).map((p) => {
+      const r = p.rule || {};
+      const desc = r.type === "weekday_peak"
+        ? "高峰 周一至周五 " + (r.peak_hours || []).map((h) => h[0] + "–" + h[1]).join("、") + "，其余（含周末/节假日）半价"
+        : "高峰 " + (r.start === "00:00" && r.end === "00:00" ? "无" : "每天 " + r.end + "–" + r.start) + "，闲时 " + r.start + "–" + r.end + " 半价";
+      return '<div class="nrow"><span class="nprov">' + esc(p.provider) + "</span>"
+        + '<span class="chip ' + (p.offpeak_now ? "ok" : "miss") + '">'
+        + (p.offpeak_now ? "此刻半价" : "此刻高峰") + "</span>"
+        + '<span class="muted">' + esc(desc) + "</span></div>";
+    }).join("");
+    const act = Object.keys(n.active || {}).map((s) =>
+      '<div class="nrow"><span class="nprov">' + esc(s) + '</span><span class="chip ok">已切换</span>'
+      + '<span class="muted">' + esc(n.active[s].provider + " / " + n.active[s].model) + "</span></div>").join("");
+    info.innerHTML = '<div class="muted nnow">现在 ' + esc((n.now || "").replace("T", " ").slice(0, 16))
+      + "（" + esc(n.weekday || "") + "）" + (n.enabled ? "" : " · 开关未启用") + "</div>"
+      + rows + (act ? '<div class="nsep"></div>' + act : "");
+  }
+  const provSel = $("#nightProvider");
+  if (provSel && !provSel.options.length) {
+    provSel.innerHTML = (n.providers || []).map((p) =>
+      '<option value="' + esc(p.provider) + '">' + esc(p.provider) + "</option>").join("");
+  }
+  const st = ((n.config || {}).stages || {}).translate || {};
+  const mIn = $("#nightModel"), pSel = $("#nightProvider");
+  if (mIn && document.activeElement !== mIn && st.model) mIn.value = st.model;
+  if (pSel && document.activeElement !== pSel && st.provider) pSel.value = st.provider;
+  const dl = $("#nightModelList");
+  if (dl) {
+    const names = new Set(S.catalog || []);
+    names.add("deepseek-flash");
+    dl.innerHTML = Array.from(names).map((m) => '<option value="' + esc(m) + '">').join("");
+  }
+}
+
 function renderPricing() {
   const tb = $("#pricingRows");
   if (!tb) return;
@@ -498,6 +540,23 @@ $("#btnRefreshModels").addEventListener("click", async () => {
     toast(d.ok ? "模型目录已刷新" : "刷新失败", d.ok ? "ok" : "err");
     loadState();
   } catch (e) { out.textContent = String(e); }
+});
+$("#nightOn").addEventListener("change", async (e) => {
+  try {
+    const r = await api("/api/night", { method: "POST", body: JSON.stringify({ enabled: e.target.checked }) });
+    S.night = r.night; renderNight(); renderRoutes();
+  } catch (err) { alert("保存失败：" + err.message); e.target.checked = !e.target.checked; }
+});
+$("#btnNightSave").addEventListener("click", async () => {
+  const model = $("#nightModel").value.trim();
+  if (!model) { alert("请填写半价时段要用的模型名"); return; }
+  try {
+    const r = await api("/api/night", { method: "POST", body: JSON.stringify({
+      stage: $("#nightStage").value, provider: $("#nightProvider").value, model }) });
+    S.night = r.night; renderNight(); renderRoutes();
+    $("#btnNightSave").textContent = "已保存";
+    setTimeout(() => { $("#btnNightSave").textContent = "保存"; }, 1500);
+  } catch (err) { alert("保存失败：" + err.message); }
 });
 $("#btnAddPrice").addEventListener("click", () => {
   $("#pricingRows").insertAdjacentHTML("beforeend", priceRow("", [0, 0]));

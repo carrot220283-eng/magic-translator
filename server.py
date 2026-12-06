@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from mt import common, llm  # noqa: E402
+from mt import common, llm, schedule  # noqa: E402
 
 BOOKS = os.path.join(ROOT, "books")
 WORK = os.path.join(ROOT, "work")
@@ -575,10 +575,14 @@ class H(BaseHTTPRequestHandler):
                 for s in cfg["stages"]:
                     chain = llm.candidates(cfg, s)
                     stages[s] = {"model": cfg["stages"][s]["model"],
-                                 "chain": [{"model": c["model"],
-                                            "ok": (cat is None or c["model"] in cat)} for c in chain]}
+                                 "active": chain[0]["model"],
+                                 "active_provider": chain[0]["provider"],
+                                 "chain": [{"model": c["model"], "provider": c["provider"],
+                                            "ok": (cat is None or c["provider"] != "maas"
+                                                   or c["model"] in cat)} for c in chain]}
                 return self._send(200, {
                     "stages": stages, "catalog": sorted(cat) if cat else [],
+                    "night": schedule.describe(cfg),
                     "jobs": [job_public(j) for j in sorted(JOBS.values(), key=lambda x: (x.get("started") or "", x.get("queued_at") or 0), reverse=True)],
                     "projects": list_projects(), "deliver": list_deliver(),
                     "books": list_books(),
@@ -726,6 +730,24 @@ class H(BaseHTTPRequestHandler):
                 llm.save_config(cfg)
                 return self._send(200, {"ok": True, "pricing": pricing,
                                         "currency": rt.get("currency", "¥")})
+            if u.path == "/api/night":
+                cfg = llm.load_config()
+                rt = cfg.setdefault("runtime", {})
+                sw = rt.setdefault("night_switch", {"enabled": False,
+                                                    "tz": "Asia/Shanghai",
+                                                    "stages": {}, "offpeak": {}})
+                if "enabled" in body:
+                    sw["enabled"] = bool(body["enabled"])
+                if body.get("model"):
+                    st = body.get("stage") or "translate"
+                    if st not in cfg["stages"]:
+                        return self._send(400, {"error": "bad stage"})
+                    ent = sw.setdefault("stages", {}).setdefault(st, {})
+                    ent["model"] = str(body["model"])[:80]
+                    ent["provider"] = str(body.get("provider") or "maas")[:40]
+                    ent.setdefault("mode", "chat")
+                llm.save_config(cfg)
+                return self._send(200, {"ok": True, "night": schedule.describe(cfg)})
             if u.path == "/api/refresh_models":
                 env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
                 p = subprocess.run([sys.executable, os.path.join(ROOT, "run.py"), "models"],

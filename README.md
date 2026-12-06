@@ -117,6 +117,47 @@ check_dual 的 0.35 字数比下限，故**不作默认**。MT 仍保留为可�
 5. **用量记账**：每次调用写 `work/<proj>/llm_usage.jsonl`（阶段/模型/tokens/耗时/成败），
    `run.py status` 汇总，方便核算成本与换模型决策。
 
+## 夜间自动切模型（半价时段换更优模型）
+
+`runtime.night_switch` 让某些环节在**目标渠道自己的半价时段**自动改用另一个模型，
+其余时间用原配置。判定在每次调用时进行，所以一个跨越峰谷边界的长任务会自动分段计价。
+
+```jsonc
+"night_switch": {
+  "enabled": true,
+  "tz": "Asia/Shanghai",
+  "stages": {
+    "translate": { "provider": "maas", "model": "deepseek-v4.1-flash", "mode": "chat" }
+  },
+  "offpeak": {
+    "maas": { "type": "daily", "start": "22:00", "end": "08:00" },
+    "deepseek_official": {
+      "type": "weekday_peak",
+      "peak_hours": [[9, 12], [14, 18]],
+      "peak_days": [0, 1, 2, 3, 4],
+      "holidays": [],          // 法定节假日（全天半价），按年填
+      "extra_workdays": []     // 调休上班的周末（按高峰算），按年填
+    }
+  }
+}
+```
+
+**两条渠道的半价日历不一样，这是最容易算错钱的地方：**
+
+| 渠道 | 高峰（原价） | 半价 |
+|---|---|---|
+| 百炼 / 中转 `maas` | 每天 08:00–22:00 | 每天 22:00–08:00 |
+| DeepSeek 官方 | 周一至周五 09–12、14–18（不含法定节假日） | 其余全部：工作日夜间 + **周末与节假日全天** |
+
+所以周日下午 DeepSeek 官方是半价，而中转仍是原价。开关按**目标 provider** 的日历判断，
+不会拿中转的日历去套官方。
+
+- 查看/开关：`python run.py night`、`--on`、`--off`（持久化到 config.json）
+- UI：模型路由页「夜间自动切模型」卡片，显示此刻各渠道峰谷与实际生效的模型
+- 只有「目标渠道此刻确实半价」才切换；否则保持原配置，避免在高峰用贵模型
+- `holidays` / `extra_workdays` 留空时只按星期判断；要精确到调休请按年填入日期
+- 用量记录新增 `provider` 与 `offpeak` 字段，便于事后核对实际计价时段
+
 ## 流水线与质量门
 
 ```

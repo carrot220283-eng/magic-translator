@@ -33,7 +33,7 @@ for _s in (sys.stdout, sys.stderr):
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 
-from mt import common, llm, scripts  # noqa: E402
+from mt import common, llm, schedule, scripts  # noqa: E402
 
 
 def cmd_models(cfg, args):
@@ -125,6 +125,37 @@ def cmd_check(cfg, args):
     return p.returncode
 
 
+def cmd_night(cfg, args):
+    """Show or toggle the off-peak model switch."""
+    rt = cfg["runtime"]
+    sw = rt.setdefault("night_switch", {"enabled": False, "tz": "Asia/Shanghai",
+                                       "stages": {}, "offpeak": {}})
+    if args.on:
+        sw["enabled"] = True
+    if args.off:
+        sw["enabled"] = False
+    if args.on or args.off:
+        llm.save_config(cfg)
+        print("night_switch enabled = %s (persisted)" % sw["enabled"])
+    st = schedule.describe(cfg)
+    print("now: %s (%s)" % (st["now"], st["weekday"]))
+    for row in st["providers"]:
+        r = row["rule"]
+        if r.get("type") == "weekday_peak":
+            desc = "peak Mon-Fri %s, half price otherwise" % (
+                ",".join("%02d-%02d" % (a, b) for a, b in r.get("peak_hours", [])))
+        else:
+            desc = "off-peak %s-%s daily" % (r.get("start"), r.get("end"))
+        print("  %-18s %-5s  %s" % (row["provider"],
+                                    "CHEAP" if row["offpeak_now"] else "peak", desc))
+    for stage in cfg["stages"]:
+        chain = llm.candidates(cfg, stage)
+        ov = st["active"].get(stage)
+        mark = "  <- night override ACTIVE" if ov else ""
+        print("  %-14s -> %s/%s%s" % (stage, chain[0]["provider"], chain[0]["model"], mark))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(prog="run.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -155,6 +186,10 @@ def main():
     c.add_argument("proj")
     c.add_argument("--kind", choices=["dual", "book"], default="dual")
 
+    n = sub.add_parser("night", help="show / toggle the off-peak model switch")
+    n.add_argument("--on", action="store_true")
+    n.add_argument("--off", action="store_true")
+
     args = ap.parse_args()
     cfg = llm.load_config()
     if getattr(args, "set", None):
@@ -177,6 +212,8 @@ def main():
         return cmd_status(cfg, args)
     if args.cmd == "check":
         return cmd_check(cfg, args)
+    if args.cmd == "night":
+        return cmd_night(cfg, args)
     return 2
 
 

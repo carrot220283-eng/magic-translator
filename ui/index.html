@@ -100,6 +100,20 @@
     </div>
     <div class="card">
       <div class="card-head">
+        <h2>夜间自动切模型</h2>
+        <div><label class="switch"><input type="checkbox" id="nightOn"><span>启用</span></label></div>
+      </div>
+      <p class="muted">半价时段自动把翻译切到指定模型，白天用原配置。两条渠道的半价时段<b>不一样</b>：百炼/中转是每天 22:00–08:00；DeepSeek 官方是工作日 9–12、14–18 为高峰，<b>其余时间（含周末与法定节假日全天）都半价</b>。开关按目标渠道自己的日历判断。</p>
+      <div id="nightInfo" class="nightinfo"></div>
+      <div class="nightcfg">
+        <label>环节 <select id="nightStage"><option value="translate">translate</option></select></label>
+        <label>渠道 <select id="nightProvider"></select></label>
+        <label>半价时用 <input id="nightModel" list="nightModelList" placeholder="deepseek-v4.1-flash"><datalist id="nightModelList"></datalist></label>
+        <button id="btnNightSave">保存</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
         <h2>计价单价</h2>
         <div>
           <span class="muted">元 / 百万 token</span>

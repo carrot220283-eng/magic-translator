@@ -17,6 +17,8 @@ import time
 
 import requests
 
+from . import schedule
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _LOG_LOCK = threading.Lock()
 _SESSIONS = {}
@@ -90,8 +92,13 @@ def list_models(cfg, provider="maas"):
     return sorted(m["id"] for m in r.json().get("data", []))
 
 
-def candidates(cfg, stage):
-    """Resolve a stage to [{provider, model, mode}, ...] primary-first."""
+def candidates(cfg, stage, now=None):
+    """Resolve a stage to [{provider, model, mode}, ...] primary-first.
+
+    When the night switch is on and the alternate provider is off-peak, its
+    model is prepended so it wins; the configured daytime chain stays behind
+    it as the fallback.
+    """
     s = cfg["stages"][stage]
     out = []
 
@@ -107,6 +114,9 @@ def candidates(cfg, stage):
     out.append(norm({"model": s["model"]}, base))
     for fb in s.get("fallbacks", []):
         out.append(norm(fb, base))
+    ov = schedule.night_override(cfg, stage, now)
+    if ov:
+        out.insert(0, norm(ov, base))
     # dedupe, keep order
     seen, uniq = set(), []
     for c in out:
@@ -116,7 +126,11 @@ def candidates(cfg, stage):
             uniq.append(c)
     catalog = load_catalog(cfg)
     if catalog is not None:
-        kept = [c for c in uniq if c["model"] in catalog]
+        # the lock file lists the *maas* catalogue; other providers have their
+        # own model ids (deepseek-flash vs deepseek-v4.1-flash) and must not be
+        # filtered against it
+        kept = [c for c in uniq
+                if c["provider"] != "maas" or c["model"] in catalog]
         if kept:
             return kept
     return uniq
@@ -175,6 +189,10 @@ def chat(cfg, stage, messages, usage_path=None, tag="", max_tokens=None,
             t0 = time.time()
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "stage": stage,
                    "model": cand["model"], "mode": cand.get("mode", "chat"),
+                   "provider": cand["provider"],
+                   "offpeak": schedule.is_offpeak(
+                       ((rt.get("night_switch") or {}).get("offpeak") or {}).get(cand["provider"]),
+                       schedule.now_local((rt.get("night_switch") or {}).get("tz"))),
                    "tag": tag, "attempt": attempt + 1}
             try:
                 r = _post(cfg, cand, payload, timeout)

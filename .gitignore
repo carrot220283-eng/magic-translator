@@ -42,3 +42,8 @@ judge_prompt*.json
 judge_prompt*.log
 
 probe_cache_result.json
+
+server_out.log
+server_err.log
+*.err
+_run_server.bat

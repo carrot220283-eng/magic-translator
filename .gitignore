@@ -34,11 +34,11 @@ deepseek_experiment*.json
 deepseek_experiment*.log
 channels_experiment*.json
 channels_experiment*.log
-deepseek_experiment*.json
-deepseek_experiment*.log
-channels_experiment*.json
-channels_experiment*.log
-deepseek_experiment*.json
-deepseek_experiment*.log
+prompt_experiment*.json
+prompt_experiment*.log
+experiment_prompt*.json
+experiment_prompt*.log
+judge_prompt*.json
+judge_prompt*.log
 
 probe_cache_result.json

@@ -100,6 +100,7 @@ def load_jobs():
             # pipeline skips finished pages. Never lose a user's running task.
             j["status"] = "queued"
             j["stage"] = "queued"
+            j["resume_priority"] = True
             if not j.get("req"):
                 j["req"] = {"name": j.get("book"), "route": j.get("route") or "auto",
                             "titleCn": j.get("titleCn") or ""}
@@ -211,10 +212,15 @@ def pump_queue():
         if any(j.get("status") in ("running", "stopping") for j in JOBS.values()):
             return
         nxt = None
+        nxt_key = None
         for j in JOBS.values():
             if j.get("status") == "queued":
-                if nxt is None or j.get("queued_at", 0) < nxt.get("queued_at", 0):
-                    nxt = j
+                # A book interrupted mid-run resumes BEFORE books that never
+                # started: it already has pages on disk and lost its place only
+                # because the server died. Plain FIFO otherwise.
+                key = (0 if j.get("resume_priority") else 1, j.get("queued_at", 0))
+                if nxt is None or key < nxt_key:
+                    nxt, nxt_key = j, key
         if nxt is None:
             return
         body = nxt.get("req") or {}
@@ -240,7 +246,7 @@ def pump_queue():
         job = {"id": jid, "book": nxt["book"], "proj": proj, "route": nxt["route"],
                "titleCn": nxt.get("titleCn") or "",
                "status": "running", "started": _now(), "ended": None,
-               "stage": "classify", "done": 0, "total": 0,
+               "stage": "classify", "done": 0, "total": 0, "resume_priority": False,
                "log": log, "proc": proc, "pid": proc.pid,
                "result": None, "delivered": None, "exit": None, "req": dict(body)}
         if reuse:

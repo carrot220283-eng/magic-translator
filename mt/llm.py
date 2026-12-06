@@ -222,9 +222,12 @@ def chat(cfg, stage, messages, usage_path=None, tag="", max_tokens=None,
                         continue
                     break
                 u = data.get("usage") or {}
+                det = u.get("prompt_tokens_details") or {}
                 rec.update(ok=True, prompt_tokens=u.get("prompt_tokens"),
                            completion_tokens=u.get("completion_tokens"),
-                           total_tokens=u.get("total_tokens"))
+                           total_tokens=u.get("total_tokens"),
+                           cached_tokens=det.get("cached_tokens"),
+                           reasoning_tokens=(u.get("completion_tokens_details") or {}).get("reasoning_tokens"))
                 _log(usage_path, rec)
                 return text, cand["model"]
             body = r.text[:300]

@@ -185,7 +185,9 @@ function renderJobCard(d, el, lite) {
   const cur = (d.usage && d.usage.currency) || S.currency || "¥";
   const costHtml = (d.usage && d.usage.cost != null)
     ? `<span class="u cost">成本 ${cur}${d.usage.cost.toFixed(2)}</span>` +
-      (d.usage.per100 != null ? `<span class="u cost">${cur}${d.usage.per100.toFixed(2)}/100页</span>` : "")
+      (d.usage.per100 != null ? `<span class="u cost">${cur}${d.usage.per100.toFixed(2)}/100页</span>` : "") +
+      (d.usage.est_full != null ? `<span class="u est" title="按已完成页的每页均价推算整本">预估整本 ${cur}${d.usage.est_full.toFixed(2)}</span>` : "") +
+      (d.usage.est_remaining != null && d.usage.est_remaining > 0.005 ? `<span class="u est" title="按当前每页均价推算剩余页">剩余约 ${cur}${d.usage.est_remaining.toFixed(2)}</span>` : "")
     : "";
   const usageHtml = usage ? `<div class="usage">
       <span class="u">调用 ${usage.calls}</span>
@@ -395,7 +397,7 @@ function renderHistory() {
   grid.innerHTML = S.projects.map((p) => `<div class="projcard">
       <h4>${esc(p.name)} <span class="badge ${p.status}">${STATUS_CN[p.status] || p.status}</span></h4>
       <div class="meta">${p.route === "book" ? "A4 重排" : "左右对照"} · 转写 ${p.src} / 翻译 ${p.trans}${p.total ? " / " + p.total + " 页" : ""}</div>
-      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out${p.cost != null ? ` · <span class="cost">成本 ${p.currency || "¥"}${p.cost.toFixed(2)}${p.per100 != null ? `（${p.currency || "¥"}${p.per100.toFixed(2)}/100页）` : ""}</span>` : ""}</div>
+      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out${p.cost != null ? ` · <span class="cost">成本 ${p.currency || "¥"}${p.cost.toFixed(2)}${p.per100 != null ? `（${p.currency || "¥"}${p.per100.toFixed(2)}/100页）` : ""}</span>` : ""}${p.est_full != null && p.status !== "done" ? ` · <span class="est">预估整本 ${p.currency || "¥"}${p.est_full.toFixed(2)}</span>` : ""}</div>
       <div class="meta">${p.models.map((m) => `<span class="chip">${esc(m)}</span>`).join("")}</div>
       <div class="jobactions">
         <button data-pv="${esc(p.name)}">预览</button>

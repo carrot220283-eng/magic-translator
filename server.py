@@ -393,6 +393,10 @@ def project_state(proj):
     st["cost"] = round(cost, 4)
     st["per100"] = round(cost / npages * 100, 4) if npages else None
     st["currency"] = (cfg.get("runtime", {}) or {}).get("currency", "¥")
+    est = common.estimate_cost(st["trans"], cost, st["total"])
+    if est:
+        st["est_full"] = round(est[1], 4)
+        st["est_remaining"] = round(est[2], 4)
     return st
 
 
@@ -542,6 +546,8 @@ class H(BaseHTTPRequestHandler):
                 ps = project_state(rp)
                 npages = ps.get("trans") or ps.get("total") or ps.get("pages") or 0
                 out["usage"]["per100"] = round(cost / npages * 100, 4) if npages else None
+                out["usage"]["est_full"] = ps.get("est_full")
+                out["usage"]["est_remaining"] = ps.get("est_remaining")
                 out["project"] = ps
                 return self._send(200, out)
             if p == "/api/page":

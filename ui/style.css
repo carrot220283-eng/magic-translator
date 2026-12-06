@@ -134,6 +134,7 @@ main { padding: 20px 26px; max-width: 1400px; margin: 0 auto; }
 .usage { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-size: 12px; }
 .usage .u { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; }
 .usage .u.cost, .cost { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.usage .u.est, .est { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
 .pricing input { width: 110px; }
 .pricing input.pm { width: 220px; font-family: Consolas, monospace; }
 .pricing td:first-child { font-weight: 400; }

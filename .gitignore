@@ -1,5 +1,6 @@
 # secrets — never commit the real key
 config.json
+secrets.local.json
 
 # per-book working state and deliverables (regenerable)
 work/

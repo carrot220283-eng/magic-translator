@@ -7,6 +7,9 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
 
 let S = { books: [], stages: {}, catalog: [], jobs: [], projects: [], deliver: [] };
 let selBook = null, selInfo = null, activeJobId = null, jobDetails = {};
+// ids of the cards currently on screen; used to fetch detail (cost/log) once for
+// finished jobs, which /api/state does not carry.
+let visibleJobIds = new Set();
 let pv = null;
 // Persist log <details> open-state + scroll across the 2s/4s polling re-renders,
 // otherwise opening the log gets wiped (auto-closed) by the next renderJobCard.
@@ -60,6 +63,11 @@ async function refreshActiveJob() {
   const ids = new Set(S.jobs.filter((j) => j.status === "running" || j.status === "stopping").map((j) => j.id));
   if (activeJobId) ids.add(activeJobId);
   S.jobs.forEach((j) => { const d = jobDetails[j.id]; if (d && d.status !== j.status) ids.add(j.id); });
+  // /api/state carries no usage block, so a finished card rendered straight from
+  // state shows tokens but no cost. Fetch detail once for every visible card that
+  // has none - otherwise cost only ever appears while a job is running and is
+  // lost on the next page reload.
+  visibleJobIds.forEach((id) => { if (!jobDetails[id]) ids.add(id); });
   for (const id of ids) {
     try {
       const d = await api("/api/job?id=" + encodeURIComponent(id));
@@ -113,7 +121,6 @@ async function selectBook(name) {
 /* ---------------- start / jobs ---------------- */
 async function startRun(override) {
   if (!selBook) return toast("先选一本书", "err");
-  const sample = $("#optSample").checked;
   const body = Object.assign({
     name: selBook,
     route: $("#optRoute").value,
@@ -122,7 +129,6 @@ async function startRun(override) {
     author: $("#optAuthor").value.trim(),
     workers: parseInt($("#optWorkers").value || "4", 10),
     force: $("#optForce").checked,
-    limit: sample ? parseInt($("#optLimit").value || "8", 10) : null,
   }, override || {});
   if (!body.titleCn) {
     body.titleCn = selBook.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ");
@@ -131,7 +137,7 @@ async function startRun(override) {
     $("#btnStart").disabled = true;
     const j = await api("/api/start", { method: "POST", body: JSON.stringify(body) });
     activeJobId = j.id; delete jobDetails[j.id];
-    toast(body.limit ? `样张任务已启动（前 ${body.limit} 页）` : "全量任务已启动", "ok");
+    toast("翻译任务已启动（整本）", "ok");
     await loadState(); await refreshActiveJob();
   } catch (e) { toast("启动失败：" + e.message, "err"); }
   finally { $("#btnStart").disabled = false; }
@@ -156,7 +162,8 @@ function renderJobArea() {
     return String(b.started || "").localeCompare(String(a.started || ""));
   });
   const jobs = ordered.filter((j) => rank(j) < 2)
-    .concat(ordered.filter((j) => rank(j) === 2).slice(0, 4));
+    .concat(ordered.filter((j) => rank(j) === 2).slice(0, 8));
+  visibleJobIds = new Set(jobs.map((j) => j.id));
   if (!jobs.length) { area.innerHTML = ""; return; }
   area.innerHTML = jobs.map((j) => `<div id="job-${j.id}" class="card jobcard ${j.status}"></div>`).join("");
   jobs.forEach((j) => {
@@ -172,7 +179,7 @@ function renderJobCard(d, el, lite) {
     el.className = "card jobcard queued";
     el.innerHTML = `
       <div class="card-head">
-        <h2>${esc(d.titleCn || d.book)} ${d.limit ? `<span class="muted">· 样张 ${d.limit} 页</span>` : ""}</h2>
+        <h2>${esc(d.titleCn || d.book)}</h2>
         <span class="badge queued">排队中</span>
       </div>
       <div class="muted">${esc(d.book)} · 路线 ${d.route === "book" ? "A4 重排" : "左右对照"} · 等待上一本结束后自动开始（逐本串行，避免撞限流）</div>
@@ -201,9 +208,7 @@ function renderJobCard(d, el, lite) {
   const cur = (d.usage && d.usage.currency) || S.currency || "¥";
   const costHtml = (d.usage && d.usage.cost != null)
     ? `<span class="u cost">成本 ${cur}${d.usage.cost.toFixed(2)}</span>` +
-      (d.usage.per100 != null ? `<span class="u cost">${cur}${d.usage.per100.toFixed(2)}/100页</span>` : "") +
-      (d.usage.est_full != null ? `<span class="u est" title="按已完成页的每页均价推算整本">预估整本 ${cur}${d.usage.est_full.toFixed(2)}</span>` : "") +
-      (d.usage.est_remaining != null && d.usage.est_remaining > 0.005 ? `<span class="u est" title="按当前每页均价推算剩余页">剩余约 ${cur}${d.usage.est_remaining.toFixed(2)}</span>` : "")
+      (d.usage.per100 != null ? `<span class="u cost">${cur}${d.usage.per100.toFixed(2)}/100页</span>` : "")
     : "";
   const usageHtml = usage ? `<div class="usage">
       <span class="u">调用 ${usage.calls}</span>
@@ -214,11 +219,7 @@ function renderJobCard(d, el, lite) {
     </div>` : "";
   let banner = "";
   const dl = d.delivered ? `<button data-act="dl" data-file="${esc(d.delivered.split(/[\\/]/).pop())}">下载成品</button>` : "";
-  if (d.status === "ok" && d.limit) {
-    banner = `<div class="banner ok"><strong>样张完成（前 ${d.limit} 页）。</strong>请先预览验收口径，满意后一键继续全量（自动续跑，不重复计费）。
-      <div class="jobactions"><button data-act="preview">预览样张</button>
-      <button class="primary" data-act="full">继续全量翻译</button>${dl}</div></div>`;
-  } else if (d.status === "ok") {
+  if (d.status === "ok") {
     banner = `<div class="banner ok"><strong>翻译完成，QA 通过。</strong><div class="jobactions"><button data-act="preview">对照预览</button><button data-act="final">成品预览</button>${dl}</div></div>`;
   } else if (d.status === "blocked" || d.status === "qa_fail") {
     banner = `<div class="banner bad"><strong>${d.status === "blocked" ? "质量门受阻，已停止构建（绝不带病交付）。" : "QA 未通过，已停止交付。"}</strong>查看报告定位问题页，修复后重试。
@@ -241,7 +242,7 @@ function renderJobCard(d, el, lite) {
   el.className = "card jobcard " + d.status;
   el.innerHTML = `
     <div class="card-head">
-      <h2>${esc(d.titleCn || d.book)} ${d.limit ? `<span class="muted">· 样张 ${d.limit} 页</span>` : ""}</h2>
+      <h2>${esc(d.titleCn || d.book)}</h2>
       <span class="badge ${d.status}">${STATUS_CN[d.status] || d.status}</span>
     </div>
     <div class="muted">${esc(d.book)} · 路线 ${route === "book" ? "A4 重排" : "左右对照"} · ${esc(d.started || "")}${d.ended ? " → " + esc(d.ended) : ""}</div>
@@ -276,12 +277,9 @@ async function jobAction(act, d, btn) {
     else if (act === "report") openReport(d.proj);
     else if (act === "final") openFinal(d.delivered ? d.delivered.split(/[\\/]/).pop() : null);
     else if (act === "dl") { location.href = "/api/file?name=" + encodeURIComponent(btn.dataset.file); }
-    else if (act === "full") {
+    else if (act === "retry") {
       selBook = d.book;
-      await startRun({ name: d.book, route: d.route, titleCn: d.titleCn || "", limit: null, force: false });
-    } else if (act === "retry") {
-      selBook = d.book;
-      await startRun({ name: d.book, route: d.route, titleCn: d.titleCn || "", limit: d.limit, force: false });
+      await startRun({ name: d.book, route: d.route, titleCn: d.titleCn || "", force: false });
     } else if (act === "del") {
       await deleteProject(d.proj, `删除工程「${d.titleCn || d.book}」？将移除其转写/译文/日志等全部工作文件（不影响书架 PDF 与已交付成品）。`);
     }
@@ -455,7 +453,7 @@ function renderHistory() {
   grid.innerHTML = S.projects.map((p) => `<div class="projcard">
       <h4>${esc(p.name)} <span class="badge ${p.status}">${STATUS_CN[p.status] || p.status}</span></h4>
       <div class="meta">${p.route === "book" ? "A4 重排" : "左右对照"} · 转写 ${p.src} / 翻译 ${p.trans}${p.total ? " / " + p.total + " 页" : ""}</div>
-      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out${p.cost != null ? ` · <span class="cost">成本 ${p.currency || "¥"}${p.cost.toFixed(2)}${p.per100 != null ? `（${p.currency || "¥"}${p.per100.toFixed(2)}/100页）` : ""}</span>` : ""}${p.est_full != null && p.status !== "done" ? ` · <span class="est">预估整本 ${p.currency || "¥"}${p.est_full.toFixed(2)}</span>` : ""}</div>
+      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out${p.cost != null ? ` · <span class="cost">成本 ${p.currency || "¥"}${p.cost.toFixed(2)}${p.per100 != null ? `（${p.currency || "¥"}${p.per100.toFixed(2)}/100页）` : ""}</span>` : ""}</div>
       <div class="meta">${p.models.map((m) => `<span class="chip">${esc(m)}</span>`).join("")}</div>
       <div class="jobactions">
         <button data-pv="${esc(p.name)}">预览</button>

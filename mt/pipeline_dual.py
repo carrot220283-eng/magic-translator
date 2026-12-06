@@ -243,8 +243,6 @@ def run(pdf, cfg, opts):
 
     # 2. page images (brightness gate) - the only legal way to make pages/
     args = ["--pdf", pdf, "--proj", proj, "--dpi", str(opts.get("dpi") or rt.get("dpi", 200))]
-    if opts.get("limit"):
-        args += ["--limit", str(opts["limit"])]
     scripts.run_script("extract_pages.py", args)
 
     # 3. project scaffold + meta
@@ -344,10 +342,7 @@ def run(pdf, cfg, opts):
 
     # 11. fonts -> build -> glyphchk -> qa
     scripts.run_script("mk_fonts_dual.py", [proj, "--fonts-dir", rt.get("fonts_dir", "C:/Windows/Fonts")])
-    bargs = [proj]
-    if opts.get("limit"):
-        bargs += ["--limit", str(opts["limit"])]
-    scripts.run_script("build_dual.py", bargs)
+    scripts.run_script("build_dual.py", [proj])
     scripts.run_script("glyphchk.py", [proj, "--kind", "dual"])
     p = scripts.run_script("qa.py", [proj, "--kind", "dual", "--render", "10"], check=False)
     qa_out = (p.stdout or "") + (p.returncode and "\n[exit %d]" % p.returncode or "")

@@ -12,7 +12,6 @@ Options for translate:
   --workers N              parallel page workers (default runtime.workers)
   --set stage=model        replace a stage's primary model (persisted to config.json)
   --force                  redo cached pages / glossary
-  --limit N                first N pages only (pilot)
   --no-deliver             build + QA but do not copy to deliver/
   --no-units               skip unit splitting even for big books
   --dpi N                  page render dpi (default 200, the skill's iron rule)
@@ -66,7 +65,7 @@ def cmd_translate(cfg, args):
         print("no such pdf: %s" % pdf)
         return 2
     opts = {"proj": args.proj, "workers": args.workers, "force": args.force,
-            "limit": args.limit, "no_deliver": args.no_deliver, "no_units": args.no_units,
+            "no_deliver": args.no_deliver, "no_units": args.no_units,
             "dpi": args.dpi, "title_cn": args.title_cn, "title_en": args.title_en,
             "author": args.author}
     route = args.route
@@ -168,7 +167,6 @@ def main():
     t.add_argument("--workers", type=int, default=None)
     t.add_argument("--set", action="append", default=[], metavar="STAGE=MODEL")
     t.add_argument("--force", action="store_true")
-    t.add_argument("--limit", type=int, default=None)
     t.add_argument("--no-deliver", action="store_true")
     t.add_argument("--no-units", action="store_true")
     t.add_argument("--dpi", type=int, default=None)

@@ -23,15 +23,15 @@ $py = "C:\Users\PC\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\pyt
 三个标签页：
 
 - **工作台**：左侧书架 + 拖放上传 PDF；右侧自动判型（A/B/C 徽章 + 路线说明）、
-  填中文书名、**样张先行**（默认只跑前 8 页，验收口径后一键「继续全量」续跑）、
-  高级选项（路线/并行数/强制重做）。运行时显示**阶段进度条 + 逐页状态点阵 + 实时日志 +
-  分模型 token 用量**；失败弹横幅 + 报告，绝不带病交付。
+  填中文书名、高级选项（路线/并行数/强制重做）。**一次跑整本**。运行时显示
+  **阶段进度条 + 逐页状态点阵 + 实时日志 + 分模型 token 用量与花费**；
+  失败弹横幅 + 报告，绝不带病交付。
 - **模型路由**：可视化每个阶段的模型链（主模型 + 回退，目录可用性标记），
   下拉即换主模型（写回 config.json），一键刷新模型目录。
-- **历史与成品**：项目卡片（状态/页数/用量）+ 成品下载；**预览弹窗**左原页图右译文逐页对照，
+- **历史与成品**：项目卡片（状态/页数/用量/**实际花费**）+ 成品下载；**预览弹窗**左原页图右译文逐页对照，
   或看成品的渲染页面。
 
-UX 要点：样张先行省钱先验收、断点续跑（文件存在即跳过）、模型可替换可视化、
+UX 要点：断点续跑（文件存在即跳过）、模型可替换可视化、
 进度/日志/用量实时可见、失败有报告有重试。后端 API 见 `server.py`（`/api/state`、
 `/api/start`、`/api/job`、`/api/page`、`/api/img`、`/api/stage`、`/api/refresh_models` 等）。
 
@@ -69,7 +69,6 @@ $py = "C:\Users\PC\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\pyt
 | 选项 | 作用 |
 |---|---|
 | `--route auto\|dual\|book` | 强制路线（auto=先 classify，A→book，B/C→dual） |
-| `--limit N` | 只跑前 N 页（试产样张，先验收口径再全量） |
 | `--workers N` | 并行页数（默认 4） |
 | `--set stage=model` | **替换某阶段主模型**（持久化到 config.json） |
 | `--force` | 忽略缓存重做 |
@@ -80,13 +79,13 @@ $py = "C:\Users\PC\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\pyt
 
 | 阶段 | 干什么 | 默认模型 | 回退链 |
 |---|---|---|---|
-| glossary | 一次性术语表裁决（冻结全书） | qwen4-max | qwen3.8-max → deepseek-v4-pro |
+| glossary | 一次性术语表裁决（冻结全书） | qwen4-max | qwen3.8-max |
 | transcribe | 看图转写英文（逐页） | qwen3-vl-plus | qwen3.5-ocr → qwen-vl-ocr |
 | translate | 英→中（逐页，编号协议） | qwen3.8-flash (chat) | qwen3.7-flash → qwen-plus → qwen4-max |
 | repair_vision | 转写失败返修（看图） | qwen3-vl-plus | qwen3.5-ocr → qwen-vl-ocr |
-| repair_text | 翻译失败返修（强模型） | qwen4-max | qwen3.8-max → deepseek-v4-pro |
+| repair_text | 翻译失败返修（强模型） | qwen4-max | qwen3.8-max |
 | audit | 文本+渲染图抽检审计 | qwen4-max | qwen3.8-max → qwen3-vl-plus |
-| extract_code | （预留）复杂书抽取代码生成 | qwen4-max | qwen3-coder-flash → deepseek-v4-pro |
+| extract_code | （预留）复杂书抽取代码生成 | qwen4-max | qwen3-coder-flash |
 
 翻译默认走 **chat 编号协议**（`L001| 译文` / `[id] 译文`），模型选 **qwen3.8-flash**。
 这是实测决定的（`experiment_translate.py`，同一页同一术语表强制各模型对比，魔术术语保留数）：
@@ -117,40 +116,39 @@ check_dual 的 0.35 字数比下限，故**不作默认**。MT 仍保留为可�
 5. **用量记账**：每次调用写 `work/<proj>/llm_usage.jsonl`（阶段/模型/tokens/耗时/成败），
    `run.py status` 汇总，方便核算成本与换模型决策。
 
-## 夜间自动切模型（半价时段换更优模型）
+## 夜间自动切模型（**当前已关闭**）
+
+> **状态：`enabled: false`，`stages: {}`。** 阿里云账户尚有抵扣券，先用完券再考虑
+> 其他渠道；DeepSeek 官方 provider 已从 config.json 移除，各阶段回退链里的
+> deepseek-* 也一并去掉。代码与半价计费逻辑保留，随时可重新启用。
+>
+> 官方 key 没有丢：存在 **`secrets.local.json`**（已 gitignore，不会推上 GitHub），
+> 里面含 base_url 与恢复说明。要启用就把该 provider 抄回 `config.json` 的 `providers`。
 
 `runtime.night_switch` 让某些环节在**目标渠道自己的半价时段**自动改用另一个模型，
 其余时间用原配置。判定在每次调用时进行，所以一个跨越峰谷边界的长任务会自动分段计价。
 
 ```jsonc
 "night_switch": {
-  "enabled": true,
+  "enabled": false,            // 抵扣券用完后再开
   "tz": "Asia/Shanghai",
-  "stages": {
-    "translate": { "provider": "maas", "model": "deepseek-v4.1-flash", "mode": "chat" }
-  },
+  "stages": {},                // 例：{ "translate": { "provider": "maas", "model": "…", "mode": "chat" } }
   "offpeak": {
-    "maas": { "type": "daily", "start": "22:00", "end": "08:00" },
-    "deepseek_official": {
-      "type": "weekday_peak",
-      "peak_hours": [[9, 12], [14, 18]],
-      "peak_days": [0, 1, 2, 3, 4],
-      "holidays": [],          // 法定节假日（全天半价），按年填
-      "extra_workdays": []     // 调休上班的周末（按高峰算），按年填
-    }
+    "maas": { "type": "daily", "start": "22:00", "end": "08:00" }
+    // 其他渠道用 weekday_peak：peak_hours / peak_days / holidays / extra_workdays
   }
 }
 ```
 
-**两条渠道的半价日历不一样，这是最容易算错钱的地方：**
+**不同渠道的半价日历不一样，这是最容易算错钱的地方：**
 
 | 渠道 | 高峰（原价） | 半价 |
 |---|---|---|
 | 百炼 / 中转 `maas` | 每天 08:00–22:00 | 每天 22:00–08:00 |
-| DeepSeek 官方 | 周一至周五 09–12、14–18（不含法定节假日） | 其余全部：工作日夜间 + **周末与节假日全天** |
+| DeepSeek 官方（已撤，备查） | 周一至周五 09–12、14–18（**不含法定节假日**） | 其余全部：工作日夜间 + **周末与节假日全天** |
 
-所以周日下午 DeepSeek 官方是半价，而中转仍是原价。开关按**目标 provider** 的日历判断，
-不会拿中转的日历去套官方。
+注意官方是「工作日」而非「每日」——周日下午官方半价、中转仍原价。开关按**目标 provider**
+的日历判断，不会拿中转的日历去套官方。
 
 - 查看/开关：`python run.py night`、`--on`、`--off`（持久化到 config.json）
 - UI：模型路由页「夜间自动切模型」卡片，显示此刻各渠道峰谷与实际生效的模型
@@ -164,13 +162,19 @@ check_dual 的 0.35 字数比下限，故**不作默认**。MT 仍保留为可�
 `usage_cost(per, pricing, offpeak_pricing)` 分别按两张价目表计价。
 一个跨越峰谷边界的长任务因此不会整本按单一价格算错。
 
-- `mt/common.py` 的 `OFFPEAK_PRICING` **只收录确有公布半价的模型**：
-  DeepSeek flash 系列 1/4、v4-pro 4.5/13.5（元/百万 token）。
-  **qwen 系列没有公布闲时折扣，夜间仍按高峰价计**——不臆造折扣。
+- `mt/common.py` 的 `OFFPEAK_PRICING` **只收录确有公布半价的模型**（DeepSeek flash 1/4、
+  v4-pro 4.5/13.5，元/百万 token）。**qwen 系列没有公布闲时折扣，夜间仍按高峰价计**——
+  不臆造折扣。当前只走阿里云，所以这张表实际不参与计费。
 - 旧记录（没有峰谷分桶）回退到高峰价，宁可高估也不低估账单。
-- 两条渠道的 flash 档**单价相同**（峰 2/8、闲 1/4），差别只在日历；
-  所以「哪个更便宜」取决于你什么时候跑，而不是渠道本身。
-- UI 单价表新增只读「闲时价」列；没有半价的模型显示「同高峰价」。
+- UI 单价表的「闲时价」列只读；没有半价的模型显示「同高峰价」。
+
+### 已移除的功能
+
+- **样张先行（`--limit`）**：原本想先译前 N 页验收口径，但实测会把整本跑完，
+  且作用有限，已端到端删除（UI 选项、`run.py` 参数、server 传参、两条 pipeline 的
+  `--limit`、`extract_a` 的页数截断）。现在一次跑整本，靠断点续跑控制成本。
+- **预估花费（`estimate_cost`）**：只有整本译完才拿得到真实用量，预估没有意义，
+  已删除函数与 UI 上的「预估/剩余」字段。卡片只显示**已发生的实际花费**。
 
 ## 流水线与质量门
 
@@ -268,7 +272,8 @@ EFFECT:/METHOD: 标签+Figure 图注+跨页断句/编号步骤/整页插图）�
   自动读取）转发该网关时 TLS 握手失败，而**直连其实正常**。系统默认 `runtime.use_system_proxy=false`
   即绕过系统代理直连网关（已验证修复）。若你的网络环境必须走代理才能出境，把它改成 `true`。
   诊断口诀：raw socket 能握手、requests 失败 → 查 `requests.utils.get_environ_proxies(base_url)`。
-- **样张先行（limit）对路线 A 同样生效**：`extract_a` 按 `--limit` 只抽前 N 页，
-  验收后「继续全量」自动续跑（已译页跳过，不重复计费）。
+- **已完成的书也显示花费**：`/api/state` 的任务列表不带 usage（省流量），花费要单独取
+  `/api/job`。前端原先只轮询「运行中」的任务，刷新页面后已完成的卡片永远拿不到详情，
+  于是花费消失。现在每张**可见**卡片至少取一次详情，且已完成卡片上限从 4 提到 8。
 - **UI 运行日志展开后不再被自动收起**：日志 `<details>` 的展开状态与滚动位置存于前端
   `logOpen/logScroll` 映射，跨 2s/4s 轮询重渲染保持，不会刚打开就被刷掉。

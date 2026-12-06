@@ -201,17 +201,6 @@ def usage_cost(per, pricing, offpeak_pricing=None):
     return total
 
 
-def estimate_cost(done_pages, done_cost, total_pages):
-    """Project full-book cost from the measured per-page rate of finished pages.
-    Returns (per_page, full_estimate, remaining_estimate) or None if no basis."""
-    if not done_pages or done_pages <= 0 or not total_pages:
-        return None
-    per_page = (done_cost or 0.0) / done_pages
-    full = per_page * total_pages
-    remaining = per_page * max(0, total_pages - done_pages)
-    return per_page, full, remaining
-
-
 def unique_deliver_name(dest, base):
     """Never overwrite an existing deliverable without asking: pick a fresh name."""
     stem = os.path.splitext(base)[0]

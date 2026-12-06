@@ -102,7 +102,7 @@ def load_jobs():
             j["stage"] = "queued"
             if not j.get("req"):
                 j["req"] = {"name": j.get("book"), "route": j.get("route") or "auto",
-                            "limit": j.get("limit"), "titleCn": j.get("titleCn") or ""}
+                            "titleCn": j.get("titleCn") or ""}
             try:
                 j["queued_at"] = time.mktime(time.strptime(j.get("started"), "%Y-%m-%d %H:%M:%S"))
             except Exception:
@@ -138,7 +138,7 @@ def save_jobs():
 
 def job_public(j):
     return {k: j.get(k) for k in
-            ("id", "book", "proj", "route", "limit", "status", "started", "ended",
+            ("id", "book", "proj", "route", "status", "started", "ended",
              "stage", "done", "total", "result", "delivered", "exit", "titleCn", "queued_at")}
 
 
@@ -238,7 +238,7 @@ def pump_queue():
             save_jobs()
             return
         job = {"id": jid, "book": nxt["book"], "proj": proj, "route": nxt["route"],
-               "limit": nxt.get("limit"), "titleCn": nxt.get("titleCn") or "",
+               "titleCn": nxt.get("titleCn") or "",
                "status": "running", "started": _now(), "ended": None,
                "stage": "classify", "done": 0, "total": 0,
                "log": log, "proc": proc, "pid": proc.pid,
@@ -256,9 +256,6 @@ def _spawn(body, proj):
     pdf = os.path.join(BOOKS, name)
     route = body.get("route") or "auto"
     cmd = [sys.executable, "-u", os.path.join(ROOT, "run.py"), "translate", pdf, "--route", route]
-    limit = body.get("limit")
-    if limit:
-        cmd += ["--limit", str(int(limit))]
     if body.get("force"):
         cmd.append("--force")
     if body.get("workers"):
@@ -280,7 +277,6 @@ def start_job(body):
     route = body.get("route") or "auto"
     if route not in ("auto", "dual", "book"):
         raise ValueError("bad route")
-    limit = body.get("limit")
     with JOBS_LOCK:
         for j in JOBS.values():
             if j.get("proj") == proj and j.get("status") in ("running", "stopping"):
@@ -300,7 +296,7 @@ def start_job(body):
                 log = deque(maxlen=4000)
             log.append("──── 已加入队列（逐本串行，上一本结束后自动开始）────")
             job = {"id": jid, "book": name, "proj": proj, "route": route,
-                   "limit": int(limit) if limit else None, "titleCn": body.get("titleCn") or "",
+                   "titleCn": body.get("titleCn") or "",
                    "status": "queued", "started": None, "ended": None,
                    "stage": "queued", "done": 0, "total": 0,
                    "log": log, "proc": None, "pid": None,
@@ -315,7 +311,7 @@ def start_job(body):
         log.extend(list(reuse["log"])[-500:])
         log.append("──── 续跑 / 重试（复用本卡片，进度自动续接）────")
     job = {"id": jid, "book": name, "proj": proj, "route": route,
-           "limit": int(limit) if limit else None, "titleCn": body.get("titleCn") or "",
+           "titleCn": body.get("titleCn") or "",
            "status": "running", "started": _now(), "ended": None,
            "stage": "classify", "done": 0, "total": 0,
            "log": log, "proc": proc, "pid": proc.pid,
@@ -437,10 +433,6 @@ def project_state(proj):
     st["cost"] = round(cost, 4)
     st["per100"] = round(cost / npages * 100, 4) if npages else None
     st["currency"] = (cfg.get("runtime", {}) or {}).get("currency", "¥")
-    est = common.estimate_cost(st["trans"], cost, st["total"])
-    if est:
-        st["est_full"] = round(est[1], 4)
-        st["est_remaining"] = round(est[2], 4)
     return st
 
 
@@ -608,8 +600,6 @@ class H(BaseHTTPRequestHandler):
                 ps = project_state(rp)
                 npages = ps.get("trans") or ps.get("total") or ps.get("pages") or 0
                 out["usage"]["per100"] = round(cost / npages * 100, 4) if npages else None
-                out["usage"]["est_full"] = ps.get("est_full")
-                out["usage"]["est_remaining"] = ps.get("est_remaining")
                 out["project"] = ps
                 return self._send(200, out)
             if p == "/api/page":

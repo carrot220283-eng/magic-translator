@@ -133,6 +133,10 @@ main { padding: 20px 26px; max-width: 1400px; margin: 0 auto; }
 .pagedots i.trans { background: var(--ok-soft); border-color: var(--ok); }
 .usage { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-size: 12px; }
 .usage .u { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; }
+.usage .u.cost, .cost { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.pricing input { width: 110px; }
+.pricing input.pm { width: 220px; font-family: Consolas, monospace; }
+.pricing td:first-child { font-weight: 400; }
 .jobactions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .banner { border-radius: 8px; padding: 10px 14px; margin: 10px 0; font-size: 13px; }
 .banner.ok { background: var(--ok-soft); color: var(--ok); }

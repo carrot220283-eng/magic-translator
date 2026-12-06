@@ -80,6 +80,20 @@
     "books_dir": "books",
     "work_dir": "work",
     "deliver_dir": "deliver",
-    "models_lock": "models.lock.json"
+    "models_lock": "models.lock.json",
+    "currency": "¥",
+    "pricing": {
+      "qwen3-vl-plus": [1.5, 12.0],
+      "qwen3.5-ocr": [1.5, 12.0],
+      "qwen-vl-ocr": [1.5, 12.0],
+      "qwen3.8-flash": [0.15, 1.5],
+      "qwen3.7-flash": [0.15, 1.5],
+      "qwen-flash": [0.15, 1.5],
+      "qwen-plus": [0.8, 2.0],
+      "qwen4-max": [2.5, 10.0],
+      "qwen3.8-max": [2.5, 10.0],
+      "deepseek-v4-pro": [2.0, 8.0],
+      "qwen3-coder-flash": [0.15, 1.5]
+    }
   }
 }

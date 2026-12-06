@@ -386,6 +386,13 @@ def project_state(proj):
     per, tot = common.usage_summary(os.path.join(d, "llm_usage.jsonl"))
     st["tokens"] = tot
     st["models"] = sorted({k.split("/", 1)[1] for k in per})
+    cfg = llm.load_config()
+    pricing = common.get_pricing(cfg)
+    cost = common.usage_cost(per, pricing)
+    npages = st["trans"] or st["total"] or st["pages"]
+    st["cost"] = round(cost, 4)
+    st["per100"] = round(cost / npages * 100, 4) if npages else None
+    st["currency"] = (cfg.get("runtime", {}) or {}).get("currency", "¥")
     return st
 
 
@@ -514,7 +521,9 @@ class H(BaseHTTPRequestHandler):
                     "stages": stages, "catalog": sorted(cat) if cat else [],
                     "jobs": [job_public(j) for j in sorted(JOBS.values(), key=lambda x: (x.get("started") or "", x.get("queued_at") or 0), reverse=True)],
                     "projects": list_projects(), "deliver": list_deliver(),
-                    "books": list_books()})
+                    "books": list_books(),
+                    "pricing": common.get_pricing(cfg),
+                    "currency": (cfg.get("runtime", {}) or {}).get("currency", "¥")})
             if p == "/api/job":
                 j = JOBS.get(q.get("id", ""))
                 if not j:
@@ -526,8 +535,14 @@ class H(BaseHTTPRequestHandler):
                 out["log"] = full[-tail:] if tail > 0 else full
                 out["log_total"] = len(full)
                 per, tot = common.usage_summary(os.path.join(WORK, rp, "llm_usage.jsonl"))
-                out["usage"] = {"per": per, "tot": tot}
-                out["project"] = project_state(rp)
+                pricing = common.get_pricing(llm.load_config())
+                cost = common.usage_cost(per, pricing)
+                out["usage"] = {"per": per, "tot": tot, "cost": round(cost, 4),
+                                "currency": (llm.load_config().get("runtime", {}) or {}).get("currency", "¥")}
+                ps = project_state(rp)
+                npages = ps.get("trans") or ps.get("total") or ps.get("pages") or 0
+                out["usage"]["per100"] = round(cost / npages * 100, 4) if npages else None
+                out["project"] = ps
                 return self._send(200, out)
             if p == "/api/page":
                 return self._send(200, page_text(resolve_proj(q.get("proj")), int(q.get("n", "1"))))
@@ -628,6 +643,23 @@ class H(BaseHTTPRequestHandler):
                 cfg["stages"][stage]["model"] = model
                 llm.save_config(cfg)
                 return self._send(200, {"ok": True, "stage": stage, "model": model})
+            if u.path == "/api/pricing":
+                cfg = llm.load_config()
+                rt = cfg.setdefault("runtime", {})
+                pricing = rt.setdefault("pricing", {})
+                for m, v in (body.get("pricing") or {}).items():
+                    m = (m or "").strip()
+                    if not m:
+                        continue
+                    try:
+                        pricing[m] = [float(v[0]), float(v[1])]
+                    except Exception:
+                        return self._send(400, {"error": "bad price for %s (need [in, out])" % m})
+                if body.get("currency"):
+                    rt["currency"] = str(body["currency"])[:4]
+                llm.save_config(cfg)
+                return self._send(200, {"ok": True, "pricing": pricing,
+                                        "currency": rt.get("currency", "¥")})
             if u.path == "/api/refresh_models":
                 env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
                 p = subprocess.run([sys.executable, os.path.join(ROOT, "run.py"), "models"],

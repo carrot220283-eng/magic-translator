@@ -47,7 +47,7 @@ async function loadState() {
   try {
     S = await api("/api/state");
     $("#health").classList.remove("down");
-    renderBooks(); renderRoutes(); renderHistory(); renderJobArea();
+    renderBooks(); renderRoutes(); renderPricing(); renderHistory(); renderJobArea();
     if (!activeJobId) {
       const run = S.jobs.find((j) => j.status === "running");
       if (run) activeJobId = run.id;
@@ -182,10 +182,16 @@ function renderJobCard(d, el, lite) {
     for (let i = 0; i < total; i++) dots += `<i class="${i < tr ? "trans" : i < sr ? "src" : ""}" title="第${i + 1}页"></i>`;
   }
   const usage = d.usage ? d.usage.tot : (d.result && d.result.tokens) || null;
+  const cur = (d.usage && d.usage.currency) || S.currency || "¥";
+  const costHtml = (d.usage && d.usage.cost != null)
+    ? `<span class="u cost">成本 ${cur}${d.usage.cost.toFixed(2)}</span>` +
+      (d.usage.per100 != null ? `<span class="u cost">${cur}${d.usage.per100.toFixed(2)}/100页</span>` : "")
+    : "";
   const usageHtml = usage ? `<div class="usage">
       <span class="u">调用 ${usage.calls}</span>
       <span class="u">输入 ${(usage.prompt / 1000).toFixed(1)}k tok</span>
       <span class="u">输出 ${(usage.completion / 1000).toFixed(1)}k tok</span>
+      ${costHtml}
       ${d.usage ? Object.keys(d.usage.per).slice(0, 6).map((k) => `<span class="u">${esc(k)} ×${d.usage.per[k].calls}</span>`).join("") : ""}
     </div>` : "";
   let banner = "";
@@ -357,13 +363,39 @@ function renderRoutes() {
   }));
 }
 
+/* ---------------- pricing editor ---------------- */
+function priceRow(m, v) {
+  return `<tr data-model="${esc(m)}">
+    <td><input class="pm" value="${esc(m)}" placeholder="模型名"></td>
+    <td><input class="pi" type="number" step="0.01" min="0" value="${v ? v[0] : 0}"></td>
+    <td><input class="po" type="number" step="0.01" min="0" value="${v ? v[1] : 0}"></td>
+    <td><button class="danger pr-del">移除</button></td>
+  </tr>`;
+}
+function renderPricing() {
+  const tb = $("#pricingRows");
+  if (!tb) return;
+  const pricing = S.pricing || {};
+  tb.innerHTML = Object.keys(pricing).map((m) => priceRow(m, pricing[m])).join("");
+  tb.querySelectorAll(".pr-del").forEach((b) => b.addEventListener("click", () => b.closest("tr").remove()));
+}
+function collectPricing() {
+  const out = {};
+  $$("#pricingRows tr").forEach((tr) => {
+    const m = tr.querySelector(".pm").value.trim();
+    if (!m) return;
+    out[m] = [parseFloat(tr.querySelector(".pi").value) || 0, parseFloat(tr.querySelector(".po").value) || 0];
+  });
+  return out;
+}
+
 /* ---------------- history tab ---------------- */
 function renderHistory() {
   const grid = $("#projList");
   grid.innerHTML = S.projects.map((p) => `<div class="projcard">
       <h4>${esc(p.name)} <span class="badge ${p.status}">${STATUS_CN[p.status] || p.status}</span></h4>
       <div class="meta">${p.route === "book" ? "A4 重排" : "左右对照"} · 转写 ${p.src} / 翻译 ${p.trans}${p.total ? " / " + p.total + " 页" : ""}</div>
-      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out</div>
+      <div class="meta">tokens：${((p.tokens.prompt || 0) / 1000).toFixed(1)}k in / ${((p.tokens.completion || 0) / 1000).toFixed(1)}k out${p.cost != null ? ` · <span class="cost">成本 ${p.currency || "¥"}${p.cost.toFixed(2)}${p.per100 != null ? `（${p.currency || "¥"}${p.per100.toFixed(2)}/100页）` : ""}</span>` : ""}</div>
       <div class="meta">${p.models.map((m) => `<span class="chip">${esc(m)}</span>`).join("")}</div>
       <div class="jobactions">
         <button data-pv="${esc(p.name)}">预览</button>
@@ -442,6 +474,19 @@ $("#btnRefreshModels").addEventListener("click", async () => {
     toast(d.ok ? "模型目录已刷新" : "刷新失败", d.ok ? "ok" : "err");
     loadState();
   } catch (e) { out.textContent = String(e); }
+});
+$("#btnAddPrice").addEventListener("click", () => {
+  $("#pricingRows").insertAdjacentHTML("beforeend", priceRow("", [0, 0]));
+  const tr = $("#pricingRows").lastElementChild;
+  tr.querySelector(".pr-del").addEventListener("click", () => tr.remove());
+  tr.querySelector(".pm").focus();
+});
+$("#btnSavePricing").addEventListener("click", async () => {
+  try {
+    await api("/api/pricing", { method: "POST", body: JSON.stringify({ pricing: collectPricing() }) });
+    toast("单价已保存，成本按新单价重算", "ok");
+    loadState();
+  } catch (e) { toast(e.message, "err"); }
 });
 const dz = $("#dropzone"), fi = $("#fileInput");
 dz.addEventListener("click", () => fi.click());

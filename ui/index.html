@@ -98,6 +98,21 @@
       </table>
       <pre id="refreshOut" class="log hidden"></pre>
     </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>计价单价</h2>
+        <div>
+          <span class="muted">元 / 百万 token</span>
+          <button id="btnSavePricing" class="primary">保存单价</button>
+        </div>
+      </div>
+      <p class="muted">按你网关的实际费率填写（输入 / 输出）。成本与「每 100 页花费」按此单价实时计算；默认值为阿里云百炼公开价类比，仅供参考。新模型可点「添加模型」。</p>
+      <table class="routes pricing">
+        <thead><tr><th>模型</th><th>输入价</th><th>输出价</th><th></th></tr></thead>
+        <tbody id="pricingRows"></tbody>
+      </table>
+      <button id="btnAddPrice">+ 添加模型</button>
+    </div>
   </section>
 
   <!-- ================= 历史与成品 ================= -->

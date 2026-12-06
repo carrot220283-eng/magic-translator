@@ -96,6 +96,49 @@ def usage_summary(usage_path):
     return per, tot
 
 
+# Reference unit prices in CNY per 1M tokens (input, output), Aliyun Bailian
+# domestic <=32K tier. The gateway's own model names are priced by analogy to
+# the matching tier; override per model in config.json runtime.pricing.
+DEFAULT_PRICING = {
+    "qwen3-vl-plus": [1.5, 12.0],
+    "qwen3.5-ocr": [1.5, 12.0],
+    "qwen-vl-ocr": [1.5, 12.0],
+    "qwen3-vl-flash": [0.375, 3.0],
+    "qwen3.8-flash": [0.15, 1.5],
+    "qwen3.7-flash": [0.15, 1.5],
+    "qwen-flash": [0.15, 1.5],
+    "qwen-plus": [0.8, 2.0],
+    "qwen4-max": [2.5, 10.0],
+    "qwen3.8-max": [2.5, 10.0],
+    "qwen3-max": [2.5, 10.0],
+    "deepseek-v4-pro": [2.0, 8.0],
+    "qwen3-coder-flash": [0.15, 1.5],
+}
+
+
+def get_pricing(cfg):
+    rt = (cfg or {}).get("runtime", {}) or {}
+    p = dict(DEFAULT_PRICING)
+    for m, v in (rt.get("pricing") or {}).items():
+        if isinstance(v, (list, tuple)) and len(v) >= 2:
+            p[m] = [float(v[0]), float(v[1])]
+    return p
+
+
+def model_cost(model, prompt, completion, pricing):
+    pi, po = pricing.get(model, [0.0, 0.0])
+    return (prompt or 0) / 1e6 * pi + (completion or 0) / 1e6 * po
+
+
+def usage_cost(per, pricing):
+    """per = usage_summary's per dict keyed 'stage/model'. Returns total CNY."""
+    total = 0.0
+    for k, e in per.items():
+        model = k.split("/", 1)[1] if "/" in k else k
+        total += model_cost(model, e.get("prompt", 0), e.get("completion", 0), pricing)
+    return total
+
+
 def unique_deliver_name(dest, base):
     """Never overwrite an existing deliverable without asking: pick a fresh name."""
     stem = os.path.splitext(base)[0]

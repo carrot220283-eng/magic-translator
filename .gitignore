@@ -26,3 +26,6 @@ thinking_experiment*.json
 thinking_experiment*.log
 thinking_multipage*.json
 thinking_multipage*.log
+thinking_judge*.log
+models_experiment*.json
+models_experiment*.log

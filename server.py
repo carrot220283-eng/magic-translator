@@ -34,7 +34,7 @@ UI = os.path.join(ROOT, "ui")
 JOBS_FILE = os.path.join(WORK, "_ui_jobs.json")
 CLASSIFY_CACHE = os.path.join(WORK, "_classify_cache.json")
 
-SAFE = re.compile(r"^[\w\u4e00-\u9fff .()（）\-]+$")
+SAFE = re.compile(r"^[\w\u4e00-\u9fff .,()（）\-]+$")
 JOBS = {}
 JOBS_LOCK = threading.Lock()
 _JID_SEQ = [0]

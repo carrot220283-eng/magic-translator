@@ -82,17 +82,30 @@ def usage_summary(usage_path):
             except Exception:
                 continue
             k = "%s/%s" % (r.get("stage"), r.get("model"))
-            e = per.setdefault(k, {"calls": 0, "ok": 0, "prompt": 0, "completion": 0, "seconds": 0.0})
+            e = per.setdefault(k, {"calls": 0, "ok": 0, "prompt": 0, "completion": 0,
+                                   "seconds": 0.0, "provider": r.get("provider") or "",
+                                   "prompt_peak": 0, "completion_peak": 0,
+                                   "prompt_off": 0, "completion_off": 0})
             e["calls"] += 1
             tot["calls"] += 1
             if r.get("ok"):
                 e["ok"] += 1
                 tot["ok"] += 1
-            e["prompt"] += r.get("prompt_tokens") or 0
-            e["completion"] += r.get("completion_tokens") or 0
+            pin = r.get("prompt_tokens") or 0
+            pout = r.get("completion_tokens") or 0
+            e["prompt"] += pin
+            e["completion"] += pout
+            # Split by the tariff actually in force at call time, so a job that
+            # straddles a peak boundary is priced correctly on both sides.
+            if r.get("offpeak"):
+                e["prompt_off"] += pin
+                e["completion_off"] += pout
+            else:
+                e["prompt_peak"] += pin
+                e["completion_peak"] += pout
             e["seconds"] += r.get("elapsed_s") or 0
-            tot["prompt"] += r.get("prompt_tokens") or 0
-            tot["completion"] += r.get("completion_tokens") or 0
+            tot["prompt"] += pin
+            tot["completion"] += pout
     return per, tot
 
 
@@ -111,13 +124,32 @@ DEFAULT_PRICING = {
     "qwen4-max": [2.5, 10.0],
     "qwen3.8-max": [2.5, 10.0],
     "qwen3-max": [2.5, 10.0],
-    "deepseek-v4-pro": [2.0, 8.0],
-    # Bailian Beijing, peak (08:00-22:00). Off-peak 22:00-08:00 is half:
-    # input 1.0 / output 4.0. Override via runtime.pricing if you schedule
-    # night runs and want the estimate to reflect that.
+    "deepseek-v4-pro": [9.0, 27.0],
+    # DeepSeek Flash, PEAK tariff. Both the official API and the Bailian/relay
+    # route list the same numbers (2 / 8 CNY per 1M, cache-miss input / output);
+    # what differs is the peak CALENDAR, not the price. Off-peak is exactly half
+    # -> see OFFPEAK_PRICING. Official model name is `deepseek-flash`; the older
+    # `deepseek-v4-flash` / relay `deepseek-v4.1-flash` are served by the same
+    # DeepSeek-V4.1-Flash-1017 weights and billed at Flash rates.
+    "deepseek-flash": [2.0, 8.0],
+    "deepseek-v4-flash": [2.0, 8.0],
     "deepseek-v4.1-flash": [2.0, 8.0],
     "deepseek-v4.1-flash-1017": [2.0, 8.0],
     "qwen3-coder-flash": [0.15, 1.5],
+}
+
+# Half-price tariffs, keyed by model. Only models that actually publish an
+# off-peak rate belong here: for everything else the peak price applies around
+# the clock, and guessing a discount would silently understate the bill.
+#   DeepSeek official: peak = Beijing Mon-Fri 09-12 & 14-18, excluding Chinese
+#     public holidays; weekends and holidays are off-peak ALL DAY.
+#   Bailian / relay:   peak = 08:00-22:00 every day.
+OFFPEAK_PRICING = {
+    "deepseek-flash": [1.0, 4.0],
+    "deepseek-v4-flash": [1.0, 4.0],
+    "deepseek-v4.1-flash": [1.0, 4.0],
+    "deepseek-v4.1-flash-1017": [1.0, 4.0],
+    "deepseek-v4-pro": [4.5, 13.5],
 }
 
 
@@ -130,17 +162,42 @@ def get_pricing(cfg):
     return p
 
 
+def get_offpeak_pricing(cfg):
+    """Half-price table; runtime.pricing_offpeak overrides per model."""
+    rt = (cfg or {}).get("runtime", {}) or {}
+    p = dict(OFFPEAK_PRICING)
+    for m, v in (rt.get("pricing_offpeak") or {}).items():
+        if isinstance(v, (list, tuple)) and len(v) >= 2:
+            p[m] = [float(v[0]), float(v[1])]
+    return p
+
+
 def model_cost(model, prompt, completion, pricing):
     pi, po = pricing.get(model, [0.0, 0.0])
     return (prompt or 0) / 1e6 * pi + (completion or 0) / 1e6 * po
 
 
-def usage_cost(per, pricing):
-    """per = usage_summary's per dict keyed 'stage/model'. Returns total CNY."""
+def usage_cost(per, pricing, offpeak_pricing=None):
+    """per = usage_summary's per dict keyed 'stage/model'. Returns total CNY.
+
+    Tokens recorded while off-peak are billed at the half-price tariff when one
+    is published for that model; everything else uses the peak table. Rows from
+    before the peak/off split was recorded fall back to the peak price, which is
+    the conservative direction (never under-reports a bill).
+    """
+    off = offpeak_pricing or {}
     total = 0.0
     for k, e in per.items():
         model = k.split("/", 1)[1] if "/" in k else k
-        total += model_cost(model, e.get("prompt", 0), e.get("completion", 0), pricing)
+        pi, po = pricing.get(model, [0.0, 0.0])
+        oi, oo = off.get(model, (pi, po))
+        pp = e.get("prompt_peak")
+        pc = e.get("completion_peak")
+        if pp is None and pc is None:      # legacy row: no split recorded
+            pp, pc = e.get("prompt", 0), e.get("completion", 0)
+        total += (pp or 0) / 1e6 * pi + (pc or 0) / 1e6 * po
+        total += (e.get("prompt_off", 0) or 0) / 1e6 * oi
+        total += (e.get("completion_off", 0) or 0) / 1e6 * oo
     return total
 
 

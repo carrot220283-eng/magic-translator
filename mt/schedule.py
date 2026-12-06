@@ -106,6 +106,28 @@ def night_override(cfg, stage, now=None):
     return out
 
 
+def peak_label(rule):
+    """Human-readable description of a provider's PEAK window (the dear half)."""
+    if not rule:
+        return "未配置峰谷（按原价计）"
+    kind = rule.get("type", "daily")
+    if kind == "daily":
+        # `start`/`end` describe the CHEAP window; invert for the peak label.
+        return "每日 %s–%s 高峰" % (rule.get("end", "08:00"), rule.get("start", "22:00"))
+    if kind == "weekday_peak":
+        hrs = "、".join("%02d:00–%02d:00" % (lo, hi)
+                       for lo, hi in (rule.get("peak_hours") or [[9, 12], [14, 18]]))
+        days = rule.get("peak_days")
+        if days is None or list(days) == [0, 1, 2, 3, 4]:
+            when = "周一至周五"
+        else:
+            names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            when = "、".join(names[d] for d in days if 0 <= d <= 6)
+        hol = "（不含法定节假日）" if rule.get("holidays") else "（节假日需自行填 holidays）"
+        return "%s %s 高峰%s，其余含周末全天半价" % (when, hrs, hol)
+    return "未知峰谷规则"
+
+
 def describe(cfg, now=None):
     """Human-readable state, for the CLI and the UI."""
     rt = (cfg or {}).get("runtime", {}) or {}
@@ -114,7 +136,7 @@ def describe(cfg, now=None):
     rows = []
     for prov, rule in (sw.get("offpeak") or {}).items():
         rows.append({"provider": prov, "offpeak_now": is_offpeak(rule, now),
-                     "rule": rule})
+                     "peak_label": peak_label(rule), "rule": rule})
     active = {}
     for stage in (sw.get("stages") or {}):
         ov = night_override(cfg, stage, now)

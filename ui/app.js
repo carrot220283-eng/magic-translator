@@ -382,11 +382,13 @@ function renderRoutes() {
 }
 
 /* ---------------- pricing editor ---------------- */
-function priceRow(m, v) {
+function priceRow(m, v, off) {
+  const offTxt = off ? off[0] + " / " + off[1] : "同高峰价";
   return `<tr data-model="${esc(m)}">
     <td><input class="pm" value="${esc(m)}" placeholder="模型名"></td>
     <td><input class="pi" type="number" step="0.01" min="0" value="${v ? v[0] : 0}"></td>
     <td><input class="po" type="number" step="0.01" min="0" value="${v ? v[1] : 0}"></td>
+    <td class="muted offprice">${esc(offTxt)}</td>
     <td><button class="danger pr-del">移除</button></td>
   </tr>`;
 }
@@ -399,10 +401,7 @@ function renderNight() {
   const info = $("#nightInfo");
   if (info) {
     const rows = (n.providers || []).map((p) => {
-      const r = p.rule || {};
-      const desc = r.type === "weekday_peak"
-        ? "高峰 周一至周五 " + (r.peak_hours || []).map((h) => h[0] + "–" + h[1]).join("、") + "，其余（含周末/节假日）半价"
-        : "高峰 " + (r.start === "00:00" && r.end === "00:00" ? "无" : "每天 " + r.end + "–" + r.start) + "，闲时 " + r.start + "–" + r.end + " 半价";
+      const desc = p.peak_label || "";
       return '<div class="nrow"><span class="nprov">' + esc(p.provider) + "</span>"
         + '<span class="chip ' + (p.offpeak_now ? "ok" : "miss") + '">'
         + (p.offpeak_now ? "此刻半价" : "此刻高峰") + "</span>"
@@ -436,7 +435,8 @@ function renderPricing() {
   const tb = $("#pricingRows");
   if (!tb) return;
   const pricing = S.pricing || {};
-  tb.innerHTML = Object.keys(pricing).map((m) => priceRow(m, pricing[m])).join("");
+  const off = S.pricing_offpeak || {};
+  tb.innerHTML = Object.keys(pricing).map((m) => priceRow(m, pricing[m], off[m])).join("");
   tb.querySelectorAll(".pr-del").forEach((b) => b.addEventListener("click", () => b.closest("tr").remove()));
 }
 function collectPricing() {

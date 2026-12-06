@@ -432,7 +432,7 @@ def project_state(proj):
     st["models"] = sorted({k.split("/", 1)[1] for k in per})
     cfg = llm.load_config()
     pricing = common.get_pricing(cfg)
-    cost = common.usage_cost(per, pricing)
+    cost = common.usage_cost(per, pricing, common.get_offpeak_pricing(cfg))
     npages = st["trans"] or st["total"] or st["pages"]
     st["cost"] = round(cost, 4)
     st["per100"] = round(cost / npages * 100, 4) if npages else None
@@ -587,6 +587,7 @@ class H(BaseHTTPRequestHandler):
                     "projects": list_projects(), "deliver": list_deliver(),
                     "books": list_books(),
                     "pricing": common.get_pricing(cfg),
+                    "pricing_offpeak": common.get_offpeak_pricing(cfg),
                     "currency": (cfg.get("runtime", {}) or {}).get("currency", "¥")})
             if p == "/api/job":
                 j = JOBS.get(q.get("id", ""))
@@ -599,10 +600,11 @@ class H(BaseHTTPRequestHandler):
                 out["log"] = full[-tail:] if tail > 0 else full
                 out["log_total"] = len(full)
                 per, tot = common.usage_summary(os.path.join(WORK, rp, "llm_usage.jsonl"))
-                pricing = common.get_pricing(llm.load_config())
-                cost = common.usage_cost(per, pricing)
+                _cfg = llm.load_config()
+                pricing = common.get_pricing(_cfg)
+                cost = common.usage_cost(per, pricing, common.get_offpeak_pricing(_cfg))
                 out["usage"] = {"per": per, "tot": tot, "cost": round(cost, 4),
-                                "currency": (llm.load_config().get("runtime", {}) or {}).get("currency", "¥")}
+                                "currency": (_cfg.get("runtime", {}) or {}).get("currency", "¥")}
                 ps = project_state(rp)
                 npages = ps.get("trans") or ps.get("total") or ps.get("pages") or 0
                 out["usage"]["per100"] = round(cost / npages * 100, 4) if npages else None

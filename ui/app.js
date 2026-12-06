@@ -6,7 +6,7 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let S = { books: [], stages: {}, catalog: [], jobs: [], projects: [], deliver: [] };
-let selBook = null, selInfo = null, activeJobId = null, jobDetail = null;
+let selBook = null, selInfo = null, activeJobId = null, jobDetails = {};
 let pv = null;
 // Persist log <details> open-state + scroll across the 2s/4s polling re-renders,
 // otherwise opening the log gets wiped (auto-closed) by the next renderJobCard.
@@ -55,12 +55,18 @@ async function loadState() {
   } catch (e) { $("#health").classList.add("down"); }
 }
 async function refreshActiveJob() {
-  if (!activeJobId) return;
-  try {
-    const d = await api("/api/job?id=" + encodeURIComponent(activeJobId));
-    jobDetail = d;
-    renderJobCard(d);
-  } catch (e) { /* job gone */ }
+  // Poll full detail (log / model calls / cost) for EVERY running job, plus the
+  // user-focused card, plus any card whose cached detail disagrees with state.
+  const ids = new Set(S.jobs.filter((j) => j.status === "running" || j.status === "stopping").map((j) => j.id));
+  if (activeJobId) ids.add(activeJobId);
+  S.jobs.forEach((j) => { const d = jobDetails[j.id]; if (d && d.status !== j.status) ids.add(j.id); });
+  for (const id of ids) {
+    try {
+      const d = await api("/api/job?id=" + encodeURIComponent(id));
+      jobDetails[id] = d;
+      renderJobCard(d);
+    } catch (e) { delete jobDetails[id]; }
+  }
 }
 
 /* ---------------- books ---------------- */
@@ -124,7 +130,7 @@ async function startRun(override) {
   try {
     $("#btnStart").disabled = true;
     const j = await api("/api/start", { method: "POST", body: JSON.stringify(body) });
-    activeJobId = j.id; jobDetail = null;
+    activeJobId = j.id; delete jobDetails[j.id];
     toast(body.limit ? `样张任务已启动（前 ${body.limit} 页）` : "全量任务已启动", "ok");
     await loadState(); await refreshActiveJob();
   } catch (e) { toast("启动失败：" + e.message, "err"); }
@@ -140,12 +146,22 @@ function stageIndex(steps, stage) {
 }
 function renderJobArea() {
   const area = $("#jobArea");
-  const jobs = S.jobs.slice(0, 6);
+  // Live jobs (running / queued) must NEVER be cut off by a card cap: show them
+  // all first (running, then queue order), followed by a few recent finished.
+  const rank = (j) => (j.status === "running" || j.status === "stopping") ? 0 : j.status === "queued" ? 1 : 2;
+  const ordered = S.jobs.slice().sort((a, b) => {
+    const r = rank(a) - rank(b);
+    if (r) return r;
+    if (rank(a) === 1) return (a.queued_at || 0) - (b.queued_at || 0);
+    return String(b.started || "").localeCompare(String(a.started || ""));
+  });
+  const jobs = ordered.filter((j) => rank(j) < 2)
+    .concat(ordered.filter((j) => rank(j) === 2).slice(0, 4));
   if (!jobs.length) { area.innerHTML = ""; return; }
   area.innerHTML = jobs.map((j) => `<div id="job-${j.id}" class="card jobcard ${j.status}"></div>`).join("");
   jobs.forEach((j) => {
     const el = $("#job-" + j.id);
-    if (j.id === activeJobId && jobDetail) renderJobCard(jobDetail, el);
+    if (jobDetails[j.id]) renderJobCard(jobDetails[j.id], el);
     else renderJobCard(j, el, true);
   });
 }

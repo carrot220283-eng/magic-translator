@@ -77,7 +77,9 @@ def resolve_proj(name):
     for cand in dict.fromkeys([name, san]):
         if _proj_has_data(cand):
             return cand
-    for cand in dict.fromkeys([name, san]):
+    # No artifacts yet: the pipeline always writes to the sanitized dir (the UI
+    # never passes --proj), so prefer it over a watch-log-only display dir.
+    for cand in dict.fromkeys([san, name]):
         if os.path.isdir(os.path.join(WORK, cand)):
             return cand
     return san
@@ -92,6 +94,21 @@ def load_jobs():
             JOBS = {}
     for j in JOBS.values():
         if j.get("status") == "running":
+            # The server died while this book was running. Re-queue it (oldest
+            # first, by its original start time) so the serial queue resumes it
+            # automatically on startup - on-disk progress is preserved and the
+            # pipeline skips finished pages. Never lose a user's running task.
+            j["status"] = "queued"
+            j["stage"] = "queued"
+            if not j.get("req"):
+                j["req"] = {"name": j.get("book"), "route": j.get("route") or "auto",
+                            "limit": j.get("limit"), "titleCn": j.get("titleCn") or ""}
+            try:
+                j["queued_at"] = time.mktime(time.strptime(j.get("started"), "%Y-%m-%d %H:%M:%S"))
+            except Exception:
+                j["queued_at"] = 0
+            j["pid"] = None
+        elif j.get("status") == "stopping":
             j["status"] = "interrupted"
         if "log" not in j or j["log"] is None:
             j["log"] = deque(maxlen=4000)
@@ -122,7 +139,7 @@ def save_jobs():
 def job_public(j):
     return {k: j.get(k) for k in
             ("id", "book", "proj", "route", "limit", "status", "started", "ended",
-             "stage", "done", "total", "result", "delivered", "exit", "titleCn")}
+             "stage", "done", "total", "result", "delivered", "exit", "titleCn", "queued_at")}
 
 
 # ---------------------------------------------------------------- pipeline job
@@ -137,6 +154,9 @@ STAGE_HINTS = [
     (re.compile(r"^extract"), "extract"),
 ]
 WAVE = re.compile(r"\[([\w-]+) (\d+)/(\d+)\]")
+# Wave header ("translate: 292 page(s)") - show 0/N immediately instead of 0/0
+# while the first pages of a wave are still in flight.
+WAVE_HDR = re.compile(r"^([\w-]+): (\d+) page\(s\)")
 
 
 def watch(job):
@@ -153,6 +173,10 @@ def watch(job):
             m = WAVE.search(line)
             if m:
                 job["stage"], job["done"], job["total"] = m.group(1), int(m.group(2)), int(m.group(3))
+            else:
+                h = WAVE_HDR.match(line)
+                if h and int(h.group(2)) > 0:
+                    job["stage"], job["done"], job["total"] = h.group(1), 0, int(h.group(2))
             for rx, st in STAGE_HINTS:
                 if rx.match(line):
                     job["stage"] = st
@@ -218,7 +242,7 @@ def pump_queue():
                "status": "running", "started": _now(), "ended": None,
                "stage": "classify", "done": 0, "total": 0,
                "log": log, "proc": proc, "pid": proc.pid,
-               "result": None, "delivered": None, "exit": None}
+               "result": None, "delivered": None, "exit": None, "req": dict(body)}
         if reuse:
             job["delivered"] = reuse.get("delivered")
         JOBS.pop(nxt["id"], None)
@@ -295,7 +319,8 @@ def start_job(body):
            "status": "running", "started": _now(), "ended": None,
            "stage": "classify", "done": 0, "total": 0,
            "log": log, "proc": proc, "pid": proc.pid,
-           "result": None, "delivered": reuse.get("delivered") if reuse else None, "exit": None}
+           "result": None, "delivered": reuse.get("delivered") if reuse else None, "exit": None,
+           "req": dict(body)}
     with JOBS_LOCK:
         JOBS[jid] = job
         save_jobs()
@@ -372,10 +397,29 @@ def project_state(proj):
         st["total"] = common.load_json(meta_p, {}).get("pages_total", 0)
     elif os.path.exists(lay_p):
         st["total"] = len(common.load_json(lay_p, {}).get("pages", []))
-    for sub, key in (("src", "src"), ("trans", "trans"), ("pages", "pages")):
-        p = os.path.join(d, sub)
-        if os.path.isdir(p):
-            st[key] = len([f for f in os.listdir(p) if not f.startswith("_")])
+    # Count by page-file NAME (sets) so a unit-split book is not double counted
+    # after merge_units copies unit files up to the book level.
+    sets = {"src": set(), "trans": set(), "pages": set()}
+    dirs = [d]
+    up = os.path.join(d, "units.json")
+    if os.path.exists(up):
+        # >=120-page books keep progress in <proj>/<UNIT>/{src,trans} until the
+        # merge; count those too, otherwise progress/estimates read 0 mid-run.
+        try:
+            units = common.load_json(up, {}).get("units", []) or []
+        except Exception:
+            units = []
+        for u in units:
+            uid = str(u.get("id") or "")
+            if uid and re.fullmatch(r"[A-Za-z0-9]+", uid):
+                dirs.append(os.path.join(d, uid))
+    for base in dirs:
+        for sub, key in (("src", "src"), ("trans", "trans"), ("pages", "pages")):
+            p = os.path.join(base, sub)
+            if os.path.isdir(p):
+                sets[key].update(f for f in os.listdir(p) if not f.startswith("_"))
+    for key in sets:
+        st[key] = len(sets[key])
     if os.path.exists(os.path.join(d, "BLOCKED.md")):
         st["blocked"] = True
         st["status"] = "blocked"

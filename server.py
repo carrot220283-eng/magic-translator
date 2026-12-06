@@ -160,10 +160,45 @@ WAVE = re.compile(r"\[([\w-]+) (\d+)/(\d+)\]")
 WAVE_HDR = re.compile(r"^([\w-]+): (\d+) page\(s\)")
 
 
+def _extract_ticker(job, stop):
+    """Show page-render progress while extract_pages.py is silent.
+
+    The upstream renderer prints only at start and end, so a 400-page scan
+    looks frozen for a quarter of an hour. Count the images it is writing and
+    surface that as progress; no upstream change needed.
+    """
+    proj = job.get("proj") or ""
+    pages_dir = os.path.join(WORK, proj, "pages")
+    last = -1
+    while not stop.is_set():
+        try:
+            if job.get("stage") in ("classify", "extract", "transcribe") and os.path.isdir(pages_dir):
+                n = len([f for f in os.listdir(pages_dir) if f.lower().endswith(".jpg")])
+                total = job.get("total") or 0
+                if not total:
+                    mp = os.path.join(WORK, proj, "meta.json")
+                    if os.path.exists(mp):
+                        total = common.load_json(mp, {}).get("pages_total", 0) or 0
+                if n != last and n > 0:
+                    last = n
+                    job["stage"] = "extract"
+                    job["done"], job["total"] = n, total or n
+                    msg = "extract: %d/%s page images rendered" % (n, total or "?")
+                    job["log"].append(msg)
+                    with io.open(os.path.join(WORK, proj, "_ui_run.log"),
+                                 "a", encoding="utf-8", newline="\n") as lf:
+                        lf.write(msg + "\n")
+        except Exception:
+            pass
+        stop.wait(5.0)
+
+
 def watch(job):
     proc = job["proc"]
     logpath = os.path.join(WORK, job["proj"], "_ui_run.log")
     os.makedirs(os.path.dirname(logpath), exist_ok=True)
+    stop = threading.Event()
+    threading.Thread(target=_extract_ticker, args=(job, stop), daemon=True).start()
     with io.open(logpath, "a", encoding="utf-8", newline="\n") as lf:
         lf.write("\n===== UI run %s =====\n" % _now())
         for raw in proc.stdout:
@@ -188,6 +223,7 @@ def watch(job):
                 except Exception:
                     pass
     proc.wait()
+    stop.set()
     job["exit"] = proc.returncode
     job["ended"] = _now()
     res = job.get("result") or {}

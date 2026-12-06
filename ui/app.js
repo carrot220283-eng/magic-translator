@@ -25,7 +25,7 @@ const STAGE_DESC = {
   extract_code: "（预留）复杂书抽取代码生成",
 };
 const STEPS = {
-  dual: [["transcribe", "转写"], ["glossary", "术语表"], ["translate", "翻译"], ["gate", "质量门"], ["audit", "抽检审计"], ["build", "构建+QA"], ["deliver", "交付"]],
+  dual: [["extract", "页图"], ["transcribe", "转写"], ["glossary", "术语表"], ["translate", "翻译"], ["gate", "质量门"], ["audit", "抽检审计"], ["build", "构建+QA"], ["deliver", "交付"]],
   book: [["extract", "抽取"], ["glossary", "术语表"], ["translate", "翻译"], ["gate", "质量门"], ["audit", "抽检审计"], ["build", "构建+QA"], ["deliver", "交付"]],
 };
 const STATUS_CN = { running: "进行中", queued: "排队中", cancelled: "已取消", ok: "完成", blocked: "受阻", qa_fail: "QA未过", stopped: "已停止", interrupted: "已中断", error: "出错", done: "已完成", partial: "进行中", idle: "未开始" };

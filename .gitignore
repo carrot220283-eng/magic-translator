@@ -29,3 +29,5 @@ thinking_multipage*.log
 thinking_judge*.log
 models_experiment*.json
 models_experiment*.log
+deepseek_experiment*.json
+deepseek_experiment*.log

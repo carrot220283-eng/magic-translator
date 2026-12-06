@@ -112,6 +112,11 @@ DEFAULT_PRICING = {
     "qwen3.8-max": [2.5, 10.0],
     "qwen3-max": [2.5, 10.0],
     "deepseek-v4-pro": [2.0, 8.0],
+    # Bailian Beijing, peak (08:00-22:00). Off-peak 22:00-08:00 is half:
+    # input 1.0 / output 4.0. Override via runtime.pricing if you schedule
+    # night runs and want the estimate to reflect that.
+    "deepseek-v4.1-flash": [2.0, 8.0],
+    "deepseek-v4.1-flash-1017": [2.0, 8.0],
     "qwen3-coder-flash": [0.15, 1.5],
 }
 

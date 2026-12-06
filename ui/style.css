@@ -57,7 +57,19 @@ nav { display: flex; gap: 6px; margin-left: auto; }
 main { padding: 20px 26px; max-width: 1400px; margin: 0 auto; }
 .tabpane { display: none; }
 .tabpane.active { display: block; }
-#tab-work.active { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+/* Two independently scrolling panes: wheel over the shelf scrolls the shelf,
+   wheel over the desk scrolls the desk. --hh is the measured header height. */
+#tab-work.active { display: grid; grid-template-columns: 280px 1fr; gap: 20px;
+  align-items: stretch; height: calc(100vh - var(--hh, 72px) - 40px); min-height: 380px; }
+#tab-work.active > .shelf,
+#tab-work.active > .desk { min-height: 0; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 6px; }
+#tab-work.active > .shelf::-webkit-scrollbar,
+#tab-work.active > .desk::-webkit-scrollbar { width: 9px; }
+#tab-work.active > .shelf::-webkit-scrollbar-thumb,
+#tab-work.active > .desk::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; }
+#tab-work.active > .shelf::-webkit-scrollbar-thumb:hover,
+#tab-work.active > .desk::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px;
   box-shadow: 0 1px 3px rgba(60,50,30,.05); }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -66,7 +78,7 @@ main { padding: 20px 26px; max-width: 1400px; margin: 0 auto; }
 .empty p:first-child { font-size: 15px; color: var(--ink); margin-bottom: 8px; }
 
 /* shelf */
-.shelf { position: sticky; top: 86px; }
+.shelf { position: static; }
 .dropzone { border: 2px dashed var(--line); border-radius: 10px; padding: 22px 14px; text-align: center;
   cursor: pointer; background: var(--card); transition: all .15s; margin-bottom: 16px; }
 .dropzone strong { display: block; font-size: 14px; }
@@ -207,7 +219,10 @@ details.logbox summary { cursor: pointer; font-size: 12.5px; color: var(--muted)
 @keyframes tin { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 @media (max-width: 900px) {
-  #tab-work.active { grid-template-columns: 1fr; }
+  /* stacked: back to normal page scrolling */
+  #tab-work.active { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  #tab-work.active > .shelf,
+  #tab-work.active > .desk { overflow: visible; overscroll-behavior: auto; padding-right: 0; }
   .shelf { position: static; }
   .pv-cols { grid-template-columns: 1fr; }
   .grid3 { grid-template-columns: 1fr; }

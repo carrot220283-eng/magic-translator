@@ -20,3 +20,9 @@ books/_fig.jpg
 books/*.pdf
 !books/test_scan.pdf
 !books/test_vector.pdf
+
+# experiment outputs quote real book text (copyrighted) - scripts stay tracked
+thinking_experiment*.json
+thinking_experiment*.log
+thinking_multipage*.json
+thinking_multipage*.log

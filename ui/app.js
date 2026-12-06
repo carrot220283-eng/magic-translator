@@ -526,6 +526,19 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+/* Work tab = two independently scrolling panes. Their height is
+   100vh - header - main padding, so measure the real header height. */
+function syncPaneHeight() {
+  const h = document.querySelector("header");
+  if (h) document.documentElement.style.setProperty("--hh", h.offsetHeight + "px");
+}
+syncPaneHeight();
+window.addEventListener("resize", syncPaneHeight);
+if (window.ResizeObserver) {
+  const h = document.querySelector("header");
+  if (h) new ResizeObserver(syncPaneHeight).observe(h);
+}
+
 loadState();
 setInterval(loadState, 4000);
 setInterval(refreshActiveJob, 2000);

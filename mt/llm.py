@@ -163,6 +163,12 @@ def chat(cfg, stage, messages, usage_path=None, tag="", max_tokens=None,
             "temperature": s.get("temperature", 0) if temperature is None else temperature,
             "max_tokens": s.get("max_tokens", 8192) if max_tokens is None else max_tokens,
         }
+        # provider-specific knobs (e.g. enable_thinking / thinking_budget) can be
+        # set per stage in config.json, overridden per fallback, then per call.
+        if s.get("extra"):
+            payload.update(s["extra"])
+        if cand.get("extra"):
+            payload.update(cand["extra"])
         if extra:
             payload.update(extra)
         for attempt in range(retries + 1):

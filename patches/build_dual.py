@@ -169,12 +169,19 @@ class Dual(object):
         self.ph = float(meta.get("panel_h") or 792.0)
         self.W = self.pw * 2.0
         self.H = self.ph
-        scale = max(0.8, min(1.15, self.pw / 612.0))
+        # Scale the type with the panel. The upstream cap of 1.15 assumed a
+        # letter-sized original; a large-format scan (MINT 2: 1366x1917 pt,
+        # Olram: 1552x2142 pt) then got 13 pt text on a 1366 pt panel - half the
+        # relative size of a normal book, i.e. unreadably small once the spread
+        # is fit to the screen. Keep the proportions of a 612 pt reference page.
+        self.scale = max(0.8, min(3.0, self.pw / 612.0))
+        scale = self.scale
         self.FS = FS0 * scale
         self.CHAP_FS = CHAP_FS0 * scale
         self.SECT_FS = SECT_FS0 * scale
         self.LH = self.FS * LH_F
-        self.M = max(34.0, min(64.0, self.pw * 0.075))
+        self.M = max(34.0, min(64.0 * scale, self.pw * 0.075))
+        self.FOOT_FS = FOOT_FS * scale
         self.CW = self.pw - 2 * self.M
         # the number printed on the original page may differ from the PDF index
         self.printed_offset = int(meta.get("printed_offset") or 0)
@@ -219,20 +226,22 @@ class Dual(object):
         self.page.draw_line((self.pw, 0), (self.pw, self.H), color=(0.78, 0.78, 0.78), width=0.8)
         img = os.path.join(self.proj, "pages", "p%04d.jpg" % src_num)
         if os.path.exists(img):
-            inset = 12.0
-            box = pymupdf.Rect(self.pw + inset, inset, self.W - inset, self.H - inset - 16)
+            inset = 12.0 * self.scale
+            box = pymupdf.Rect(self.pw + inset, inset, self.W - inset,
+                               self.H - inset - 16 * self.scale)
             self.page.insert_image(box, filename=img, keep_proportion=True)
         else:
             self.blank += 1
-            self.tw.append((self.pw + 40, self.H / 2), "missing page image p%04d" % src_num,
-                           font=self.f_headr, fontsize=9)
+            self.tw.append((self.pw + 40 * self.scale, self.H / 2),
+                           "missing page image p%04d" % src_num,
+                           font=self.f_headr, fontsize=9 * self.scale)
         foot = "原书第 %d 页 · 译文" % self.plabel(src_num)
         if part > 1:
             foot += " %d" % part
-        w = self.f_body.text_length(foot, fontsize=FOOT_FS)
-        self.page.insert_text(((self.pw - w) / 2.0, self.H - 22), foot,
+        w = self.f_body.text_length(foot, fontsize=self.FOOT_FS)
+        self.page.insert_text(((self.pw - w) / 2.0, self.H - 22 * self.scale), foot,
                               fontname="fb", fontfile=os.path.join(self.fdir, "HV.ttf"),
-                              fontsize=FOOT_FS, color=(0.35, 0.35, 0.35))
+                              fontsize=self.FOOT_FS, color=(0.35, 0.35, 0.35))
 
     def plabel(self, src_num):
         """Printed page number: pgnum.tsv wins, else PDF page + printed_offset."""
@@ -384,31 +393,32 @@ def front_matter(book, meta):
         return latin_font, latin_path
 
     y = book.H * 0.32
+    cs = book.scale
     tf, tp = face(title, book.f_head, f_head)
-    for ln, w in plain_lines(title, tf, 28.0, book.W * 0.8):
+    for ln, w in plain_lines(title, tf, 28.0 * cs, book.W * 0.8):
         page.insert_text(((book.W - w) / 2.0, y), ln, fontname="fh",
-                         fontfile=tp, fontsize=28.0)
-        y += 40
+                         fontfile=tp, fontsize=28.0 * cs)
+        y += 40 * cs
     if sub:
-        y += 6
+        y += 6 * cs
         sf, sp = face(sub, book.f_head, f_head)
-        for ln, w in plain_lines(sub, sf, 15.0, book.W * 0.8):
+        for ln, w in plain_lines(sub, sf, 15.0 * cs, book.W * 0.8):
             page.insert_text(((book.W - w) / 2.0, y), ln, fontname="fh",
-                             fontfile=sp, fontsize=15.0)
-            y += 22
+                             fontfile=sp, fontsize=15.0 * cs)
+            y += 22 * cs
     if en:
-        y += 10
-        for ln, w in plain_lines(en.upper(), book.f_headr, 12.0, book.W * 0.8):
+        y += 10 * cs
+        for ln, w in plain_lines(en.upper(), book.f_headr, 12.0 * cs, book.W * 0.8):
             page.insert_text(((book.W - w) / 2.0, y), ln, fontname="fr",
-                             fontfile=f_headr, fontsize=12.0)
-            y += 18
+                             fontfile=f_headr, fontsize=12.0 * cs)
+            y += 18 * cs
     if author:
-        y += 60
+        y += 60 * cs
         af, ap = face(author, book.f_headr, f_headr)
-        for ln, w in plain_lines(author, af, 13.0, book.W * 0.8):
+        for ln, w in plain_lines(author, af, 13.0 * cs, book.W * 0.8):
             page.insert_text(((book.W - w) / 2.0, y), ln, fontname="fr",
-                             fontfile=ap, fontsize=13.0)
-            y += 20
+                             fontfile=ap, fontsize=13.0 * cs)
+            y += 20 * cs
 
     note = meta.get("note_text") or meta.get("note") or NOTE_DEFAULT
     page2 = book.doc.new_page(width=book.W, height=book.H)

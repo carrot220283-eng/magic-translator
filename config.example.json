@@ -6,19 +6,24 @@
       "api_key_env": "MAGIC_MAAS_KEY"
     }
   },
-
   "stages": {
     "glossary": {
       "provider": "maas",
       "model": "qwen4-max",
-      "fallbacks": ["qwen3.8-max", "deepseek-v4-pro"],
+      "fallbacks": [
+        "qwen3.8-max",
+        "deepseek-v4-pro"
+      ],
       "temperature": 0.2,
-      "max_tokens": 8192
+      "max_tokens": 16384
     },
     "transcribe": {
       "provider": "maas",
       "model": "qwen3-vl-plus",
-      "fallbacks": ["qwen3.5-ocr", "qwen-vl-ocr"],
+      "fallbacks": [
+        "qwen3.5-ocr",
+        "qwen-vl-ocr"
+      ],
       "temperature": 0,
       "max_tokens": 8192
     },
@@ -27,9 +32,18 @@
       "model": "qwen3.8-flash",
       "mode": "chat",
       "fallbacks": [
-        {"model": "qwen3.7-flash", "mode": "chat"},
-        {"model": "qwen-plus", "mode": "chat"},
-        {"model": "qwen4-max", "mode": "chat"}
+        {
+          "model": "qwen3.7-flash",
+          "mode": "chat"
+        },
+        {
+          "model": "qwen-plus",
+          "mode": "chat"
+        },
+        {
+          "model": "qwen4-max",
+          "mode": "chat"
+        }
       ],
       "temperature": 0,
       "max_tokens": 8192,
@@ -39,33 +53,44 @@
     "repair_vision": {
       "provider": "maas",
       "model": "qwen3-vl-plus",
-      "fallbacks": ["qwen3.5-ocr", "qwen-vl-ocr"],
+      "fallbacks": [
+        "qwen3.5-ocr",
+        "qwen-vl-ocr"
+      ],
       "temperature": 0,
       "max_tokens": 8192
     },
     "repair_text": {
       "provider": "maas",
       "model": "qwen4-max",
-      "fallbacks": ["qwen3.8-max", "deepseek-v4-pro"],
+      "fallbacks": [
+        "qwen3.8-max",
+        "deepseek-v4-pro"
+      ],
       "temperature": 0,
-      "max_tokens": 8192
+      "max_tokens": 16384
     },
     "audit": {
       "provider": "maas",
       "model": "qwen4-max",
-      "fallbacks": ["qwen3.8-max", "qwen3-vl-plus"],
+      "fallbacks": [
+        "qwen3.8-max",
+        "qwen3-vl-plus"
+      ],
       "temperature": 0,
-      "max_tokens": 4096
+      "max_tokens": 16384
     },
     "extract_code": {
       "provider": "maas",
       "model": "qwen4-max",
-      "fallbacks": ["qwen3-coder-flash", "deepseek-v4-pro"],
+      "fallbacks": [
+        "qwen3-coder-flash",
+        "deepseek-v4-pro"
+      ],
       "temperature": 0,
       "max_tokens": 16384
     }
   },
-
   "runtime": {
     "workers": 4,
     "retries": 2,
@@ -83,17 +108,50 @@
     "models_lock": "models.lock.json",
     "currency": "¥",
     "pricing": {
-      "qwen3-vl-plus": [1.5, 12.0],
-      "qwen3.5-ocr": [1.5, 12.0],
-      "qwen-vl-ocr": [1.5, 12.0],
-      "qwen3.8-flash": [0.15, 1.5],
-      "qwen3.7-flash": [0.15, 1.5],
-      "qwen-flash": [0.15, 1.5],
-      "qwen-plus": [0.8, 2.0],
-      "qwen4-max": [2.5, 10.0],
-      "qwen3.8-max": [2.5, 10.0],
-      "deepseek-v4-pro": [2.0, 8.0],
-      "qwen3-coder-flash": [0.15, 1.5]
+      "qwen3-vl-plus": [
+        1.5,
+        12.0
+      ],
+      "qwen3.5-ocr": [
+        1.5,
+        12.0
+      ],
+      "qwen-vl-ocr": [
+        1.5,
+        12.0
+      ],
+      "qwen3.8-flash": [
+        0.15,
+        1.5
+      ],
+      "qwen3.7-flash": [
+        0.15,
+        1.5
+      ],
+      "qwen-flash": [
+        0.15,
+        1.5
+      ],
+      "qwen-plus": [
+        0.8,
+        2.0
+      ],
+      "qwen4-max": [
+        2.5,
+        10.0
+      ],
+      "qwen3.8-max": [
+        2.5,
+        10.0
+      ],
+      "deepseek-v4-pro": [
+        2.0,
+        8.0
+      ],
+      "qwen3-coder-flash": [
+        0.15,
+        1.5
+      ]
     }
   }
 }
